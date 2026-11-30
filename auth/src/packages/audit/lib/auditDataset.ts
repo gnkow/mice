@@ -10,6 +10,7 @@ export const VERSIONED_ACTIONS = new Set([
   'branch.update',
   'workspace.commit',
   'workspace.merge',
+  'import.zip',
 ])
 
 /** Actions whose branch head is read before the mutation, so the audit change can show it. */
@@ -64,6 +65,9 @@ export function datasetTarget(pathname: string): DatasetTarget {
   const [namespace, repo] = [decode(parts[2]), decode(parts[3])]
   const rest = parts.slice(4)
   if (rest[0] === 'file' || rest[0] === 'branches') return { namespace, repo, branch: decode(rest[1]) }
+  if (rest[0] === 'import' && rest[1] === 'upload') {
+    return { namespace, repo, branch: decode(rest[2]) }
+  }
   if (rest[0] === 'merge' || rest[0] === 'merges') {
     return { namespace, repo, branch: decode(rest[1]?.split('..')[0]) }
   }

@@ -44,6 +44,8 @@ const ENTRIES: readonly AuditTrailEntry[] = [
   // —— GxP data / change (always + show) ——
   e('file.write', 'always', 'show', 'Dataset mutation'),
   e('file.delete', 'always', 'show', 'Dataset mutation'),
+  e('import.zip', 'always', 'show', 'Dataset mutation'),
+  e('import.url', 'always', 'show', 'URL import (disabled refuse)'),
   e('branch.create', 'always', 'show', 'Dataset mutation'),
   e('branch.update', 'always', 'show', 'Dataset mutation'),
   e('branch.delete', 'always', 'show', 'Dataset mutation'),

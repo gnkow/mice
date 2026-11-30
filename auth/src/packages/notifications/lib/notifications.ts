@@ -186,6 +186,7 @@ const summaries: Record<string, [NotificationEvent['category'], string, string]>
   'workspace.merge': ['repositories', 'Merge completed', 'Workspace changes were merged.'],
   'commit.publish': ['repositories', 'Commit published', 'Repository changes were committed.'],
   'file.write': ['files', 'Files changed', 'Repository files changed.'],
+  'import.zip': ['files', 'Zip imported', 'A zip archive was unpacked into the repository.'],
   'file.delete': ['files', 'Files deleted', 'Repository files were deleted.'],
   'workspace.file.write': ['files', 'Workspace files changed', 'Workspace files changed.'],
   'workspace.file.delete': ['files', 'Workspace files deleted', 'Workspace files were deleted.'],

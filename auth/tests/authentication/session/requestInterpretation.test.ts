@@ -38,13 +38,13 @@ const ROWS: Row[] = [
     ns: 'n',
     repo: 'r',
   },
-  // Zip import path is not URL import (classified separately later).
+  // Zip import: explicit Write action (#163), distinct from disabled URL import.
   {
     method: 'POST',
     path: '/api/repos/n/r/import/upload/main/dir',
-    audit: 'unclassified',
-    authz: 'unclassified',
-    minRole: 'admin',
+    audit: 'import.zip',
+    authz: 'import.zip',
+    minRole: 'write',
     ns: 'n',
     repo: 'r',
   },

@@ -26,6 +26,7 @@
     { "method": "POST", "path": "/api/repos/n/r/commits/abc/complete", "minRole": "write" },
     { "method": "POST", "path": "/api/repos/n/r/commits/abc/chunks", "minRole": "write" },
     { "method": "QUERY", "path": "/api/repos/n/r/versions", "minRole": "read" },
-    { "method": "POST", "path": "/api/repos/n/r/versions/chunks", "minRole": "write" }
+    { "method": "POST", "path": "/api/repos/n/r/versions/chunks", "minRole": "write" },
+    { "method": "POST", "path": "/api/repos/n/r/import/upload/main/dir", "minRole": "write" }
   ]
 }

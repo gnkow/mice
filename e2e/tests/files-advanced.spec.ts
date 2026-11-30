@@ -246,7 +246,9 @@ test.describe('files advanced (F-05–F-15)', () => {
   })
 
   test('F-10: upload & unpack zip archive', async ({ page, seededRepo }) => {
-    await page.goto(repoPath(seededRepo, '/import'))
+    // Tip-changing import.zip cannot target validated main.
+    await createBranch(seededRepo.namespace, seededRepo.repo, 'zip-wip', 'main')
+    await page.goto(repoPath(seededRepo, '/import?branch=zip-wip'))
     await page.getByRole('tab', { name: 'Import' }).click()
     const section = page.locator('section', { hasText: 'Upload zip archive' })
     await section.getByLabel('Destination directory').fill('from-zip')
@@ -258,7 +260,7 @@ test.describe('files advanced (F-05–F-15)', () => {
       timeout: 30_000,
     })
 
-    await page.goto(repoPath(seededRepo, '/tree/main/from-zip'))
+    await page.goto(repoPath(seededRepo, '/tree/zip-wip/from-zip'))
     await expect(page.getByRole('link', { name: /zip-src|unpacked/ })).toBeVisible({
       timeout: 15_000,
     })

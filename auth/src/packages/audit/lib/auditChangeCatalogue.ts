@@ -19,6 +19,7 @@ export const AUDIT_CHANGE_KINDS: readonly AuditChangeKind[] = ['mutation', 'non_
 const MUTATION = [
   // Files, branches, commits
   'file.write', 'file.delete',
+  'import.zip',
   'branch.create', 'branch.update', 'branch.delete',
   'commit.publish', 'merge',
   // Repositories

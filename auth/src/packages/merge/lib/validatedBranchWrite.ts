@@ -21,6 +21,8 @@ const TIP_CHANGING_ACTIONS = new Set([
   'commit.publish',
   // Chunked upload / versions transport: refuse when the destination branch is known and validated.
   'commit.upload',
+  // Zip unpack commits onto the branch named in the path.
+  'import.zip',
 ])
 
 export function isTipChangingAction(action: string): boolean {

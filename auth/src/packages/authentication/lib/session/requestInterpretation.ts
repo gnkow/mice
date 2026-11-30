@@ -174,9 +174,24 @@ export function classifyPath(method: string, pathname: string): PathClassificati
       }
     }
 
+    // Zip archive import: POST …/import/upload/{branch}/{dest…} — Write floor (#163).
+    if (rest[0] === 'import' && rest[1] === 'upload' && !isRead) {
+      const branch = rest[2] ? safeDecode(rest[2]) : undefined
+      const filePath = rest.slice(3).map(safeDecode).join('/')
+      return {
+        action: 'import.zip',
+        ...scoped,
+        recognized: true,
+        detail: {
+          ...(branch ? { branch } : {}),
+          ...(filePath ? { path: filePath } : {}),
+        },
+      }
+    }
+
     // URL import (not zip `/import/upload/…`): recognized so the proxy can refuse with a
     // clear disabled error until allowlist / SSRF controls exist (06 / #161).
-    if (rest[0] === 'import' && rest[1] !== 'upload' && !isRead) {
+    if (rest[0] === 'import' && !isRead) {
       const branch = rest[1] ? safeDecode(rest[1]) : undefined
       const filePath = rest.slice(2).map(safeDecode).join('/')
       return {

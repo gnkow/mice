@@ -37,6 +37,7 @@ const DATASET_MUTATIONS = new Set([
   'namespace.create',
   'workspace.commit',
   'workspace.merge',
+  'import.zip',
 ])
 
 /** Create-shaped actions: new resources do not require a reason. */
@@ -45,6 +46,7 @@ const CREATE_ACTIONS = new Set([
   'repo.create',
   'branch.create',
   'file.write',
+  'import.zip',
 ])
 
 /** Update / delete / privileged / destructive / revocation — reason required. */

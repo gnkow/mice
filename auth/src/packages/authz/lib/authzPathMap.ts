@@ -20,6 +20,8 @@ export const ACTION_MIN_ROLE: Record<string, RepoRole> = {
   'versions.query': 'read',
   // Recognized so the proxy can refuse with url_import_disabled (not unsupported).
   'import.url': 'write',
+  // Zip archive unpack into a branch tip (#163).
+  'import.zip': 'write',
 }
 
 /**

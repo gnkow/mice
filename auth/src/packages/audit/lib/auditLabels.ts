@@ -2,6 +2,7 @@ export type AuditActionInfo = { value: string; label: string; group: string }
 
 const CATALOGUE: Array<[string, string, string]> = [
   ['file.write', 'File saved', 'Files'],
+  ['import.zip', 'Zip imported', 'Files'],
   ['file.delete', 'File deleted', 'Files'],
   ['branch.create', 'Branch created', 'Branches & merges'],
   ['branch.update', 'Branch updated', 'Branches & merges'],

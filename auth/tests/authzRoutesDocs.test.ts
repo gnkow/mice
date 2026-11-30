@@ -110,7 +110,10 @@ describe('unclassified routes fail closed (ADR 0002)', () => {
 describe('pinned oxen-server route contract', () => {
   it('classifies every pinned oxen route at the documented minimum role', () => {
     const pin = JSON.parse(
-      readFileSync(new URL('./fixtures/oxen-server-routes.pinned.json', import.meta.url), 'utf8'),
+      readFileSync(
+        new URL('../src/fixtures/oxen-server-routes.pinned.json', import.meta.url),
+        'utf8',
+      ),
     ) as {
       oxenImage: string
       routes: Array<{ method: string; path: string; minRole: string }>

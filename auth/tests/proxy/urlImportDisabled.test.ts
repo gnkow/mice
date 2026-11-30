@@ -33,7 +33,14 @@ let restoreUpstream: () => void = () => {}
 
 beforeEach(() => {
   upstreamHits = 0
-  restoreUpstream = setUpstreamFetch(async () => {
+  restoreUpstream = setUpstreamFetch(async (url, init) => {
+    const path = new URL(String(url)).pathname
+    const method = (init?.method ?? 'GET').toUpperCase()
+    if (method === 'GET' && /\/branches\/[^/]+$/.test(path)) {
+      return new Response(JSON.stringify({ branch: { name: 'wip', commit_id: 'wip-tip' } }), {
+        headers: { 'content-type': 'application/json' },
+      })
+    }
     upstreamHits += 1
     return new Response('{"status":"ok","commit":{"id":"should-not-land"}}', {
       headers: { 'content-type': 'application/json' },
@@ -88,11 +95,12 @@ describe('URL import disabled (#161)', () => {
     })
   }
 
-  it('does not treat zip import/upload as URL import (still unsupported until ticket 03)', async () => {
-    const res = await postImport(writer, '/api/repos/uid/r/import/upload/main/dir')
-    assert.equal(res.status, 400)
-    const body = (await res.json()) as { error?: { detail?: string } }
-    assert.match(String(body.error?.detail ?? ''), /Unsupported|unknown/i)
-    assert.equal(upstreamHits, 0)
+  it('does not treat zip import/upload as URL import (proxies as import.zip)', async () => {
+    const res = await postImport(writer, '/api/repos/uid/r/import/upload/wip/dir')
+    // Not url_import_disabled — Write floor allows the request through to oxen.
+    assert.equal(res.status, 200)
+    assert.equal(upstreamHits, 1)
+    const body = (await res.json()) as { error?: { code?: string } }
+    assert.notEqual(body.error?.code, 'url_import_disabled')
   })
 })
