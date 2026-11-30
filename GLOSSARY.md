@@ -110,7 +110,7 @@ _Avoid_: QC Passed, approved, passed
 
 **Invalid**:
 A signed disposition that the commit is not acceptable. Authors may Invalid their own commits; Pins and Jobs may still use Invalid commits.
-_Avoid_: QC Failed, rejected, revoked
+_Avoid_: QC Failed, rejected, revoked (signature revoke is not a product feature; supersede with a disposition map)
 
 **Disposition map**:
 The set of commit→Valid|Invalid assignments bound into one e-signature for a merge complete, mark-validated, or ad-hoc disposition ceremony.

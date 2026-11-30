@@ -4,8 +4,10 @@ import { MetaModal } from '../components/MetaModal'
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { usePrincipalProfiles } from '../components/CommitEmail'
+import { CommitQcTag } from '../components/CommitQcTag'
 import { UserRef } from '../components/UserRef'
 import { BranchSwitcher } from '../components/BranchSwitcher'
+import { useCommitQc } from '../hooks/useCommitQc'
 import { FileIcon } from '../components/FileIcon'
 import { DataTypeIcon, RestoreIcon } from '../components/icons'
 import { ManageFilesMenu } from '../components/ManageFilesMenu'
@@ -321,6 +323,16 @@ export function TreePage() {
   const profiles = usePrincipalProfiles(
     latestCommit?.author ? [latestCommit.author] : [],
   )
+
+  const tipForQc = useMemo(
+    () =>
+      latestCommit?.id
+        ? [{ id: latestCommit.id, parent_ids: [] as string[] }]
+        : null,
+    [latestCommit?.id],
+  )
+  const { qc: tipQc } = useCommitQc(namespace, repo, tipForQc)
+  const tipQcStatus = latestCommit?.id ? tipQc[latestCommit.id] : undefined
 
   const commitCount =
     commits.kind === 'ok'
@@ -673,6 +685,9 @@ export function TreePage() {
                 >
                   {latestCommit.id.slice(0, 8)}
                 </Link>
+                {tipQcStatus ? (
+                  <CommitQcTag status={tipQcStatus} />
+                ) : null}
                 <span className="latest-commit-sep muted" aria-hidden>
                   ·
                 </span>

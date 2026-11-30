@@ -38,17 +38,12 @@ test('labels validated-branch mark and unmark', () => {
   )
 })
 
-test('labels approver, signature revoke and seal-key mutations', () => {
+test('labels approver and seal-key mutations', () => {
   assert.match(summarizeMutation('PUT', '/auth/namespaces/demo/approvers'), /Assign an approver in namespace/)
   assert.match(summarizeMutation('DELETE', '/auth/namespaces/demo/repos/assay/approvers'), /Remove an approver from demo\/assay/)
   assert.match(
     summarizeMutation('POST', '/auth/merge-requests/abc/reject'),
     /Reject a merge request/,
-  )
-  assert.match(summarizeMutation('POST', '/auth/signatures/abcdef123456/revoke'), /Revoke signature abcdef12…/)
-  assert.match(
-    summarizeMutation('POST', '/auth/signatures/abcdef123456/revocations/rev-1/revert'),
-    /Revert revocation on signature abcdef12…/,
   )
   assert.equal(
     summarizeMutation('POST', '/auth/repos/demo/assay/commits/disposition', {

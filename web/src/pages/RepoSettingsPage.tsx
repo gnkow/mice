@@ -749,11 +749,7 @@ export function RepoSettingsPage() {
         />
 
         {perms.viewSignedRecord ? (
-          <RepoSignaturesSection
-            namespace={namespace}
-            repo={repo}
-            canRevoke={perms.isApprover === true}
-          />
+          <RepoSignaturesSection namespace={namespace} repo={repo} />
         ) : null}
 
         {perms.viewSignedRecord ? (

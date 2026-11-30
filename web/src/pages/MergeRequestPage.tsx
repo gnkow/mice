@@ -1,5 +1,4 @@
 import { Ban, Check, File as ActionFile, GitPullRequest, RefreshCw, RotateCcw, X } from 'lucide-react'
-import { RevokeSignatureButton } from '../components/RevokeSignatureButton'
 import { useEffect, useId, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { BranchesSubNav } from '../components/BranchesSubNav'
@@ -625,41 +624,6 @@ export function MergeRequestPage() {
                       <X size={14} aria-hidden="true" className="button-label-icon" />
                       Cancel
                     </button>
-                  ) : null}
-                  {mrState.data.status === 'merged' &&
-                  canApprove &&
-                  mrState.data.signatureId &&
-                  !mrState.data.signatureRevoked ? (
-                    <div data-testid="mr-merged-revoke">
-                      <RevokeSignatureButton
-                        signatureId={mrState.data.signatureId}
-                        namespace={mrState.data.namespace}
-                        repo={mrState.data.repo}
-                        mergeRequestId={mrState.data.id}
-                        candidateCommits={[
-                          {
-                            id: mrState.data.expectedSourceHead,
-                            role: 'Incoming tip',
-                          },
-                          ...(mrState.data.mergeCommitId
-                            ? [
-                                {
-                                  id: mrState.data.mergeCommitId,
-                                  role: 'Merge commit',
-                                },
-                              ]
-                            : []),
-                        ]}
-                        onRevoked={() => mrState.reload()}
-                      />
-                    </div>
-                  ) : null}
-                  {mrState.data.status === 'merged' &&
-                  canApprove &&
-                  mrState.data.signatureRevoked ? (
-                    <span className="ns-tag ns-tag-warn" data-testid="signature-revoked-tag">
-                      Revoked
-                    </span>
                   ) : null}
                 </div>
               </div>

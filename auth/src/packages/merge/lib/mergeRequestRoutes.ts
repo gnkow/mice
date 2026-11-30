@@ -17,8 +17,6 @@ import { getCommitQcUseCase } from './mergeQc.js'
 import {
   coveringSignatureUseCase,
   listSignaturesUseCase,
-  revokeSignatureUseCase,
-  revertSignatureRevocationUseCase,
   signedRecordReportUseCase,
 } from './mergeSignatures.js'
 
@@ -273,45 +271,6 @@ export function registerMergeRequestRoutes(app: Hono, _deps: AuditDep): void {
           body,
           reasonText: c.req.header(REASON_HEADER)?.trim() || '',
           changeControlHeader: c.req.header(CHANGE_CONTROL_HEADER),
-          audit,
-        })
-        return c.json(out.body as never, out.status as never)
-      },
-    ),
-  )
-
-  app.post(
-    '/auth/signatures/:id/revoke',
-    guarded(
-      { mutates: true, action: 'esign.revoked', reason: true, body: 'optional' },
-      async ({ c, user, body, audit }) => {
-        const { REASON_HEADER } = await import('../../audit/index.js')
-        const out = await revokeSignatureUseCase({
-          user,
-          signatureId: c.req.param('id'),
-          reasonText: c.req.header(REASON_HEADER)?.trim() || '',
-          changeControlHeader: c.req.header(CHANGE_CONTROL_HEADER),
-          body,
-          audit,
-        })
-        return c.json(out.body as never, out.status as never)
-      },
-    ),
-  )
-
-  app.post(
-    '/auth/signatures/:id/revocations/:revocationId/revert',
-    guarded(
-      { mutates: true, action: 'esign.revocation_reverted', reason: true, body: 'optional' },
-      async ({ c, user, body, audit }) => {
-        const { REASON_HEADER } = await import('../../audit/index.js')
-        const out = await revertSignatureRevocationUseCase({
-          user,
-          signatureId: c.req.param('id'),
-          revocationId: c.req.param('revocationId'),
-          reasonText: c.req.header(REASON_HEADER)?.trim() || '',
-          changeControlHeader: c.req.header(CHANGE_CONTROL_HEADER),
-          body,
           audit,
         })
         return c.json(out.body as never, out.status as never)

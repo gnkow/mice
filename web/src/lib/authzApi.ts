@@ -1231,51 +1231,6 @@ export function fetchCustomRoleHistory(ns: string, signal?: AbortSignal) {
   )
 }
 
-// ── Signature revoke (#93) ──────────────────────────────────────────────────
-
-export type SignatureRevocationResult = {
-  revocation: {
-    id: string
-    signatureId: string
-    revokedAt: string
-    reason: string
-    changeControlId: string
-    commitIds: string[]
-  }
-  blockedMergeRequestIds: string[]
-}
-
-/** Append-only revoke; the reason ceremony runs through `authzFetch` → `withReason`. */
-export function revokeSignature(
-  signatureId: string,
-  input?: { commitIds?: string[]; mergeRequestId?: string },
-) {
-  return authzFetch<SignatureRevocationResult>(
-    `/auth/signatures/${encodeURIComponent(signatureId)}/revoke`,
-    { method: 'POST', body: JSON.stringify({ ...(input ?? {}) }) },
-  )
-}
-
-export type SignatureRevocationRevertResult = {
-  revert: {
-    id: string
-    signatureId: string
-    revocationId: string
-    revertedAt: string
-    reason: string
-    changeControlId: string
-    restoredCommitIds: string[]
-  }
-}
-
-/** Append-only revert of a prior revocation (#159); ceremony via `authzFetch` → `withReason`. */
-export function revertSignatureRevocation(signatureId: string, revocationId: string) {
-  return authzFetch<SignatureRevocationRevertResult>(
-    `/auth/signatures/${encodeURIComponent(signatureId)}/revocations/${encodeURIComponent(revocationId)}/revert`,
-    { method: 'POST', body: JSON.stringify({}) },
-  )
-}
-
 export type RepoSignatureRow = {
   id: string
   meaning: string
@@ -1294,28 +1249,10 @@ export type RepoSignatureRow = {
   unrevertedRevocationIds?: string[]
 }
 
-/** Repo-scoped signature index for Approver revoke chrome (#93). */
+/** Repo-scoped signature index (read-only ledger). */
 export function fetchRepoSignatures(ns: string, repo: string, signal?: AbortSignal) {
   return authzFetch<{ signatures: RepoSignatureRow[] }>(
     `/auth/repos/${encodeURIComponent(ns)}/${encodeURIComponent(repo)}/signatures`,
-    { signal },
-  )
-}
-
-export type CoveringSignature = {
-  signatureId: string
-  revoked: boolean
-}
-
-/** Signature that covers a commit (for validated-branch history revoke). */
-export function fetchCoveringSignature(
-  ns: string,
-  repo: string,
-  commitId: string,
-  signal?: AbortSignal,
-) {
-  return authzFetch<{ signature: CoveringSignature | null }>(
-    `/auth/repos/${encodeURIComponent(ns)}/${encodeURIComponent(repo)}/commits/${encodeURIComponent(commitId)}/covering-signature`,
     { signal },
   )
 }

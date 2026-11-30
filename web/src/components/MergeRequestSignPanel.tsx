@@ -94,6 +94,8 @@ export function MergeRequestSignPanel({
           id: c.id,
           message: c.message?.trim() || '(no message)',
           author: c.author?.trim() || '',
+          email: c.email?.trim() || undefined,
+          timestamp: c.timestamp,
           currentQc: c.currentQc ? normalizeCommitQc(c.currentQc) : undefined,
         }))
       } else {
@@ -116,6 +118,8 @@ export function MergeRequestSignPanel({
           id: c.id,
           message: c.message,
           author: c.author,
+          email: c.email,
+          timestamp: c.timestamp,
           currentQc: qc[c.id],
         }))
       }
@@ -359,37 +363,56 @@ export function MergeRequestSignPanel({
   const bindingBlock =
     preview.kind === 'ok' ? (
       <section
-        className="reason-prompt-change"
+        className="reason-prompt-change merge-sign-binding"
         aria-labelledby={bindingId}
         data-testid="merge-sign-binding"
       >
         <h3 id={bindingId} className="reason-prompt-heading">
           Binding
         </h3>
-        <p className="muted small">
-          Meaning <strong>Approved</strong> ·{' '}
-          <UserRef
-            author={`${preview.data.principal.iss}|${preview.data.principal.sub}`}
-            name={preview.data.principal.name}
-          />
-        </p>
-        <p className="muted small">
-          Heads {preview.data.mergeRequest.expectedSourceHead.slice(0, 8)} /{' '}
-          {preview.data.mergeRequest.expectedTargetHead.slice(0, 8)}
-        </p>
-        <p
-          className="muted small"
-          style={{ wordBreak: 'break-all' }}
-          data-testid="merge-sign-content-hash"
-        >
-          Content hash <code className="inline-code">{preview.data.hash}</code>
-        </p>
+        <dl className="merge-sign-facts">
+          <div>
+            <dt>Meaning</dt>
+            <dd>
+              <strong>Approved</strong>
+              <span className="merge-sign-facts-sep" aria-hidden="true">
+                ·
+              </span>
+              <UserRef
+                author={`${preview.data.principal.iss}|${preview.data.principal.sub}`}
+                name={preview.data.principal.name}
+              />
+            </dd>
+          </div>
+          <div>
+            <dt>Heads</dt>
+            <dd className="mono">
+              {preview.data.mergeRequest.expectedSourceHead.slice(0, 8)}
+              <span className="merge-sign-facts-sep" aria-hidden="true">
+                /
+              </span>
+              {preview.data.mergeRequest.expectedTargetHead.slice(0, 8)}
+            </dd>
+          </div>
+          <div>
+            <dt>Content hash</dt>
+            <dd data-testid="merge-sign-content-hash">
+              <code className="inline-code merge-sign-hash">
+                {preview.data.hash}
+              </code>
+            </dd>
+          </div>
+        </dl>
       </section>
     ) : null
 
   const form = (
     <form
-      className={embedded ? 'modal reason-prompt' : 'reason-prompt'}
+      className={
+        embedded
+          ? 'modal modal-wide reason-prompt merge-sign-modal'
+          : 'reason-prompt merge-sign-modal'
+      }
       role={embedded ? 'dialog' : undefined}
       aria-modal={embedded ? true : undefined}
       aria-labelledby={titleId}
@@ -402,6 +425,7 @@ export function MergeRequestSignPanel({
         {reviewing && !hashStale ? 'Electronic signature' : 'Sign merge request'}
       </h2>
 
+      <div className="merge-sign-scroll">
       <section className="reason-prompt-change" aria-labelledby={changeId}>
         <h3 id={changeId} className="reason-prompt-heading">
           Change
@@ -439,6 +463,7 @@ export function MergeRequestSignPanel({
             sub: preview.data.principal.sub,
           }}
           disabled={busy}
+          lead="Choose Valid or Invalid for each commit. Defaults are Valid. You cannot merge commits you authored or co-authored into a validated branch."
         />
       ) : null}
 
@@ -510,22 +535,47 @@ export function MergeRequestSignPanel({
           <h3 id={hashId} className="reason-prompt-heading">
             Review before signing
           </h3>
-          <p className="muted small">
-            Meaning <strong>Approved</strong> ·{' '}
-            <UserRef
-              author={`${preview.data.principal.iss}|${preview.data.principal.sub}`}
-              name={preview.data.principal.name}
-            />
-          </p>
-          <p className="muted small">
-            Change-control {changeControlId.trim()} · heads{' '}
-            {preview.data.mergeRequest.expectedSourceHead.slice(0, 8)} /{' '}
-            {preview.data.mergeRequest.expectedTargetHead.slice(0, 8)}
-          </p>
-          <p className="muted small" style={{ wordBreak: 'break-all' }}>
-            Content hash <code className="inline-code">{preview.data.hash}</code>
-          </p>
-          <p className="muted small">{reason}</p>
+          <dl className="merge-sign-facts">
+            <div>
+              <dt>Meaning</dt>
+              <dd>
+                <strong>Approved</strong>
+                <span className="merge-sign-facts-sep" aria-hidden="true">
+                  ·
+                </span>
+                <UserRef
+                  author={`${preview.data.principal.iss}|${preview.data.principal.sub}`}
+                  name={preview.data.principal.name}
+                />
+              </dd>
+            </div>
+            <div>
+              <dt>Change-control</dt>
+              <dd className="mono">{changeControlId.trim()}</dd>
+            </div>
+            <div>
+              <dt>Heads</dt>
+              <dd className="mono">
+                {preview.data.mergeRequest.expectedSourceHead.slice(0, 8)}
+                <span className="merge-sign-facts-sep" aria-hidden="true">
+                  /
+                </span>
+                {preview.data.mergeRequest.expectedTargetHead.slice(0, 8)}
+              </dd>
+            </div>
+            <div>
+              <dt>Content hash</dt>
+              <dd>
+                <code className="inline-code merge-sign-hash">
+                  {preview.data.hash}
+                </code>
+              </dd>
+            </div>
+            <div>
+              <dt>Reason</dt>
+              <dd>{reason}</dd>
+            </div>
+          </dl>
         </section>
       ) : null}
 
@@ -555,9 +605,10 @@ export function MergeRequestSignPanel({
           {success}
         </p>
       ) : null}
+      </div>
 
       {!success ? (
-        <div className="btn-row modal-actions">
+        <div className="btn-row modal-actions merge-sign-actions">
           {reviewing && !hashStale ? (
             <button
               type="button"
@@ -587,7 +638,7 @@ export function MergeRequestSignPanel({
             {!reviewing ? (
               <button type="submit" className="btn primary" disabled={!canReview}>
                 <ActionCheck size={14} aria-hidden="true" className="button-label-icon" />
-                Review signature
+                Review
               </button>
             ) : !hashStale ? (
               <button
@@ -597,7 +648,7 @@ export function MergeRequestSignPanel({
                 onClick={() => void onSignAndComplete()}
               >
                 <ActionCheck size={14} aria-hidden="true" className="button-label-icon" />
-                {busy ? 'Signing…' : 'Sign and complete merge'}
+                {busy ? 'Signing…' : 'Sign and Merge'}
               </button>
             ) : null}
             {preview.kind === 'ok' ? (
@@ -638,7 +689,9 @@ export function MergeRequestSignPanel({
         />
       ) : null}
 
-      {embedded ? (
+      {/* Match ReasonPromptProvider: hide the ceremony while a step-up/idle/MFA
+          interstitial is up, otherwise the merge modal paints over it. */}
+      {!challenge && embedded ? (
         <div
           className="modal-backdrop"
           role="presentation"
@@ -660,7 +713,9 @@ export function MergeRequestSignPanel({
             </div>
           )}
         </div>
-      ) : (
+      ) : null}
+
+      {!challenge && !embedded ? (
         <StateBlock
           loading={preview.kind === 'loading'}
           error={preview.kind === 'error' ? preview.message : null}
@@ -668,7 +723,7 @@ export function MergeRequestSignPanel({
         >
           {preview.kind === 'ok' ? form : null}
         </StateBlock>
-      )}
+      ) : null}
     </>
   )
 }

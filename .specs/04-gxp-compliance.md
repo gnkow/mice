@@ -21,8 +21,8 @@ Strict mode is always on (not a switch, no exemption). It enforces fail-closed a
 6. As a user, I want to attach an optional change-control id, so that I can link to our QMS.
 7. As an auditor, I want every signature attempt, success or failure, audited, so that attempts are accountable.
 8. As a compliance lead, I want signatures never edited or deleted, so that they are non-repudiable.
-9. As a maintainer, I want to revoke a signature, so that an erroneous approval is corrected.
-10. As an auditor, I want revocation recorded as a new linked record with a reason, with oxen history unchanged, so that the original remains visible.
+9. ~~As a maintainer, I want to revoke a signature…~~ **Dropped** — signature revoke is not a product feature (ADR 0009); use disposition supersession.
+10. ~~As an auditor, I want revocation recorded as a new linked record…~~ **Dropped** with story 9.
 10a. As an eligible signer, I want to supersede a prior disposition with a new signed disposition map, so that Valid/Invalid can change without editing history.
 11. As a compliance lead, I want no product API to purge audit or signature history in strict mode, so that records stay complete.
 12. As an auditor, I want to verify integrity of regulated records, so that I can attest completeness.
@@ -39,7 +39,7 @@ Strict mode is always on (not a switch, no exemption). It enforces fail-closed a
 - Re-authentication through AUTH step-up; session cookie alone is insufficient. The ID token is always verified (JWKS, iss, aud, auth_time age); the IdP must assert acr/amr/auth_time or signing is refused; startup fails if the IdP lacks the capability; ADR 0001 is amended.
 - Signature binds source head, target head and merge-result SHA-256 manifest digest (manifest stored before the signature is final). Commit ids are informational. A merge request goes stale if the target moves; the author re-syncs and approval starts over.
 - Commit QC disposition: Unset | Valid | Invalid, per commit, branch-invariant (ADR 0009). Open MRs do not write QC. Validated tip ancestry must have no Unset. Disposition changes only via a signed disposition map (merge complete, mark-validated, or ad-hoc). Ad-hoc: repo write+, Approver role not required; authors may Invalid but not Valid their own commits. Invalid is soft (UI/audit warnings); Pins and Jobs may use any commit. Prior disposition signatures remain in the ledger; current QC is the latest map.
-- Reasons (min length, pick-list category, free text) and the change-control id (per-namespace pattern) are required for: changes or deletions of existing records on validated branches, destructive actions, privileged settings, revocation. The change-control id is also required on merge signatures. New data (new files, commits on non-validated branches) needs neither.
+- Reasons (min length, pick-list category, free text) and the change-control id (per-namespace pattern) are required for: changes or deletions of existing records on validated branches, destructive actions, privileged settings, and disposition ceremonies. The change-control id is also required on merge signatures. New data (new files, commits on non-validated branches) needs neither. Signature revoke is not offered.
 - Entity version history is distinct from the Audit trail. Audit records who changed what, when, why and with what result (immudb). Entity version history records the successive states of each mutable domain entity so a prior state can be reconstructed without reading audit. Every modification of an entity appends a new version; prior versions are never edited or deleted. Historic views live on the entity (not only on the Audit page). Creates open the first version; updates and deletes close the prior version and open the next (delete may close without a successor). Already versioned today: oxen repository data, principal names, RBAC roles and permissions (plus permission snapshots), metadata revisions, access-flag history. Remaining mutable BFF entities (namespace settings, memberships, repository collaborators, custom roles, and any other mutable store) must gain the same property; an inventory ticket closes gaps or records an explicit exemption with rationale.
 - Audit order is intent, then effect, then outcome. Failed outcomes are audited. A reconciliation job flags intents without outcome (it writes its own audit record, never repairs).
 - When audit is unavailable all mutations are refused and reads continue. There is no outbox and no held output; users see "audit unavailable, nothing was saved" and the client keeps local work. A health probe and operator alert on audit degradation are required; a single immudb instance is unsupported for production.
@@ -51,7 +51,7 @@ Strict mode is always on (not a switch, no exemption). It enforces fail-closed a
 
 ## Testing Decisions
 
-- HTTP tests: merge without signature is refused in strict mode; re-authentication required; revoke creates a linked record.
+- HTTP tests: merge without signature is refused in strict mode; re-authentication required; disposition supersession changes QC without signature revoke.
 - Prior art: audit tests and e-sign step-up flow in Playwright.
 
 ## Out of Scope

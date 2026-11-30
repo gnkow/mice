@@ -226,17 +226,6 @@ export function summarizeMutation(
         if (m === 'DELETE') return `Delete a ${kind} role in “${ns}”`
       }
     }
-    if (parts[1] === 'signatures' && parts[3] === 'revoke' && parts[2]) {
-      return `Revoke signature ${pathSeg(parts[2])!.slice(0, 8)}… (ledger only; QC disposition unchanged)`
-    }
-    if (
-      parts[1] === 'signatures' &&
-      parts[3] === 'revocations' &&
-      parts[5] === 'revert' &&
-      parts[2]
-    ) {
-      return `Revert revocation on signature ${pathSeg(parts[2])!.slice(0, 8)}… (ledger only; QC disposition unchanged)`
-    }
     if (parts[1] === 'repos' && parts[4] === 'commits' && parts[5] === 'disposition') {
       const ns = pathSeg(parts[2])
       const repo = pathSeg(parts[3])

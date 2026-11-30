@@ -5,20 +5,15 @@ import { fetchRepoSignatures, type RepoSignatureRow } from '../lib/authzApi'
 import { formatRelativeTime } from '../lib/time'
 import { Modal } from './Modal'
 import { Pagination, paginate } from './Pagination'
-import { RevertRevocationButton } from './RevertRevocationButton'
-import { RevokeSignatureButton } from './RevokeSignatureButton'
 import { SignedRecordReportButton } from './SignedRecordReportButton'
 import { StateBlock } from './StateBlock'
 import { UserRef } from './UserRef'
 
-/** Compact page — each row carries revoke chrome. */
 const SIGNATURE_PAGE_SIZE = 5
 
 type Props = {
   namespace: string
   repo: string
-  /** Approver seat — only Approvers may revoke; Auditors observe via Audit. */
-  canRevoke: boolean
 }
 
 function shortSha(id: string): string {
@@ -44,18 +39,8 @@ function signatureMatches(row: RepoSignatureRow, rawQuery: string): boolean {
   return parts.some((p) => (p ?? '').toLowerCase().includes(q))
 }
 
-/** Commits that entered the validated branch — never the pre-merge target tip. */
-function revocableCommitsFromBinding(
-  binding: NonNullable<RepoSignatureRow['binding']>,
-) {
-  return [{ id: binding.sourceHead, role: 'Incoming tip' }]
-}
-
-/**
- * Repo signatures for Approver revoke (#93). Readers can list; revoke requires Approver.
- * Auditor is a separate role and does not use this control.
- */
-export function RepoSignaturesSection({ namespace, repo, canRevoke }: Props) {
+/** Repo signature ledger for validated-branch merges (read-only; QC changes via disposition). */
+export function RepoSignaturesSection({ namespace, repo }: Props) {
   const searchId = useId()
   const listId = useId()
   const [query, setQuery] = useState('')
@@ -88,8 +73,9 @@ export function RepoSignaturesSection({ namespace, repo, canRevoke }: Props) {
     >
       <h2 id="repo-signatures-heading">Signatures</h2>
       <p className="muted small">
-        Approvals and revocations for validated-branch merges. Approvers can revoke or
-        revert a revocation here; export PDF or JSON for audit evidence.
+        Electronic signatures for validated-branch merges. Commit QC is changed with a
+        signed disposition map, not by revoking signatures. Export PDF or JSON for audit
+        evidence.
       </p>
       <div id="repo-signed-record" className="repo-signatures-export">
         <SignedRecordReportButton
@@ -138,14 +124,7 @@ export function RepoSignaturesSection({ namespace, repo, canRevoke }: Props) {
                     aria-labelledby="repo-signatures-heading"
                   >
                     {slice.items.map((row) => (
-                      <SignatureRow
-                        key={row.id}
-                        row={row}
-                        namespace={namespace}
-                        repo={repo}
-                        canRevoke={canRevoke}
-                        onChanged={() => state.reload()}
-                      />
+                      <SignatureRow key={row.id} row={row} />
                     ))}
                   </ul>
                   {slice.pageCount > 1 ? (
@@ -167,23 +146,10 @@ export function RepoSignaturesSection({ namespace, repo, canRevoke }: Props) {
   )
 }
 
-function SignatureRow({
-  row,
-  namespace,
-  repo,
-  canRevoke,
-  onChanged,
-}: {
-  row: RepoSignatureRow
-  namespace: string
-  repo: string
-  canRevoke: boolean
-  onChanged: () => void
-}) {
+function SignatureRow({ row }: { row: RepoSignatureRow }) {
   const [viewOpen, setViewOpen] = useState(false)
   const signerAuthor = `${row.signer.iss}|${row.signer.sub}`
   const signed = new Date(row.signedAt)
-  const unrevertedId = row.unrevertedRevocationIds?.[0]
   const fullyRestored =
     !row.revoked && (row.revocationCount ?? 0) > 0 && (row.revocationRevertCount ?? 0) > 0
 
@@ -245,26 +211,6 @@ function SignatureRow({
           <Eye size={12} aria-hidden="true" className="button-label-icon" />
           View
         </button>
-        {canRevoke && !row.revoked ? (
-          <div data-testid="signature-revoke">
-            <RevokeSignatureButton
-              signatureId={row.id}
-              namespace={namespace}
-              repo={repo}
-              candidateCommits={
-                row.binding ? revocableCommitsFromBinding(row.binding) : undefined
-              }
-              onRevoked={onChanged}
-            />
-          </div>
-        ) : null}
-        {canRevoke && row.revoked && unrevertedId ? (
-          <RevertRevocationButton
-            signatureId={row.id}
-            revocationId={unrevertedId}
-            onReverted={onChanged}
-          />
-        ) : null}
       </div>
 
       {viewOpen ? (
@@ -345,20 +291,6 @@ function SignatureRow({
               >
                 Close
               </button>
-              {canRevoke && !row.revoked ? (
-                <RevokeSignatureButton
-                  signatureId={row.id}
-                  namespace={namespace}
-                  repo={repo}
-                  candidateCommits={
-                    row.binding ? revocableCommitsFromBinding(row.binding) : undefined
-                  }
-                  onRevoked={() => {
-                    setViewOpen(false)
-                    onChanged()
-                  }}
-                />
-              ) : null}
             </div>
           </div>
         </Modal>

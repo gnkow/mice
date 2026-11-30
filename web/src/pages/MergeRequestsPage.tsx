@@ -3,7 +3,6 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { BranchesSubNav } from '../components/BranchesSubNav'
 import { MergeRequestSignPanel } from '../components/MergeRequestSignPanel'
-import { RevokeSignatureButton } from '../components/RevokeSignatureButton'
 import { PAGE_SIZE, Pagination, paginate } from '../components/Pagination'
 import { StateBlock } from '../components/StateBlock'
 import { usePrincipalProfiles } from '../components/CommitEmail'
@@ -86,7 +85,6 @@ function MergeRequestRow({
   onReject,
   onReopen,
   onUpdate,
-  onRevoked,
   canWrite,
   canApprove,
 }: {
@@ -102,20 +100,13 @@ function MergeRequestRow({
   onReject: (mr: MergeRequest) => void
   onReopen: (mr: MergeRequest) => void
   onUpdate: (mr: MergeRequest) => void
-  onRevoked: () => void
 }) {
   const detailHref = `${base}/merge-requests/${encodeURIComponent(mr.id)}`
   const created = new Date(mr.createdAt)
   const actionable = mr.status === 'open' || mr.status === 'stale'
-  const merged = mr.status === 'merged'
   const cancelled = mr.status === 'cancelled'
   const rejected = mr.status === 'rejected'
   const stale = mr.status === 'stale'
-  const canRevokeMerged =
-    merged &&
-    canApprove &&
-    Boolean(mr.signatureId) &&
-    mr.signatureRevoked !== true
   const title = mergeRequestTitle(mr)
   const selfSignTitle = mergeRefusalMessage(
     'self_merge',
@@ -183,6 +174,18 @@ function MergeRequestRow({
           <Eye size={14} aria-hidden="true" className="button-label-icon" />
           View
         </Link>
+        {actionable && canWrite ? (
+          <button
+            type="button"
+            className="btn ghost"
+            disabled={busy}
+            title="Withdraw this merge request"
+            onClick={() => onCancel(mr)}
+          >
+            <X size={14} aria-hidden="true" className="button-label-icon" />
+            Cancel
+          </button>
+        ) : null}
         {actionable ? (
           <>
             {stale && canWrite ? (
@@ -229,18 +232,6 @@ function MergeRequestRow({
                 Reject
               </button>
             ) : null}
-            {canWrite ? (
-              <button
-                type="button"
-                className="btn ghost"
-                disabled={busy}
-                title="Withdraw this merge request"
-                onClick={() => onCancel(mr)}
-              >
-                <X size={14} aria-hidden="true" className="button-label-icon" />
-                Cancel
-              </button>
-            ) : null}
           </>
         ) : null}
         {cancelled && canWrite ? (
@@ -266,28 +257,6 @@ function MergeRequestRow({
             <RotateCcw size={14} aria-hidden="true" className="button-label-icon" />
             Revert reject
           </button>
-        ) : null}
-        {canRevokeMerged && mr.signatureId ? (
-          <div className="mr-row-revoke" data-testid="mr-merged-revoke">
-            <RevokeSignatureButton
-              signatureId={mr.signatureId}
-              namespace={mr.namespace}
-              repo={mr.repo}
-              mergeRequestId={mr.id}
-              candidateCommits={[
-                { id: mr.expectedSourceHead, role: 'Incoming tip' },
-                ...(mr.mergeCommitId
-                  ? [{ id: mr.mergeCommitId, role: 'Merge commit' }]
-                  : []),
-              ]}
-              onRevoked={onRevoked}
-            />
-          </div>
-        ) : null}
-        {merged && canApprove && mr.signatureRevoked ? (
-          <span className="ns-tag ns-tag-warn" data-testid="signature-revoked-tag">
-            Revoked
-          </span>
         ) : null}
       </div>
     </li>
@@ -627,7 +596,6 @@ export function MergeRequestsPage() {
                       onReject={onReject}
                       onReopen={onReopen}
                       onUpdate={onUpdate}
-                      onRevoked={() => state.reload()}
                       canWrite={canWrite}
                       canApprove={canApprove}
                     />

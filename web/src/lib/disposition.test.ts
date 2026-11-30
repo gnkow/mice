@@ -6,6 +6,7 @@ import {
   defaultDispositionMap,
   readDispositionFromBody,
   signerAuthoredCommit,
+  sortDispositionRows,
 } from './disposition'
 
 describe('defaultDispositionMap', () => {
@@ -55,5 +56,34 @@ describe('coerceDispositionForSigner', () => {
       { iss: 'mice-dev', sub: 'mice' },
     )
     assert.deepEqual(coerced, { a: 'invalid', b: 'valid' })
+  })
+})
+
+describe('sortDispositionRows', () => {
+  it('orders merge sentinel first, then newest timestamp first', () => {
+    const sorted = sortDispositionRows([
+      {
+        id: 'old',
+        message: 'old',
+        author: 'a|b',
+        timestamp: '2024-01-01T00:00:00Z',
+      },
+      {
+        id: MERGE_COMMIT_DISPOSITION_KEY,
+        message: 'merge',
+        author: '',
+        isMergeCommit: true,
+      },
+      {
+        id: 'new',
+        message: 'new',
+        author: 'a|b',
+        timestamp: '2024-06-01T00:00:00Z',
+      },
+    ])
+    assert.deepEqual(
+      sorted.map((r) => r.id),
+      [MERGE_COMMIT_DISPOSITION_KEY, 'new', 'old'],
+    )
   })
 })

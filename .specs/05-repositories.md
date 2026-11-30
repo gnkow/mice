@@ -58,7 +58,7 @@ Open grilling questions: see questions.md in this folder.
 - Gate is the `approver` role, not `maintain`; Q11's bypass is closed for every validated branch (no direct writes by anyone, including Owners/admins), and Q13 (local merge then push) is rejected the same way.
 - Default branch is validated from creation, empty at start; templates arrive by signed merge request.
 - Signature binds source head, target head, manifest digest; stale MR on target move (supersedes the Q14 head-only binding).
-- Commit QC status per commit as above; revocation by any approver blocks pre-merge and never propagates.
+- Commit QC status per commit as above; signature revoke is not a product feature — supersede QC with a new disposition map (ADR 0009).
 - Superseded where conflicting: Q11 options/recommendation, Q13, Q14, decisions-log rows on "maintain" gate and "main protected globally"; 02 Q1 two-mergers rule no longer applies.
 
 ## Decisions from grilling

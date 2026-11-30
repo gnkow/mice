@@ -1,12 +1,11 @@
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import type { CoveringSignature } from '../lib/authzApi'
-import { qcStatusPillLabel, type CommitQcStatus } from '../lib/commitQc'
+import type { CommitQcStatus } from '../lib/commitQc'
+import { CommitQcTag } from './CommitQcTag'
 import type { Commit } from '../lib/oxen/types'
 import { dayKey, formatDayHeading, formatRelativeTime } from '../lib/time'
 import { MetaPills } from './MetaPills'
 import { usePrincipalProfiles } from './CommitEmail'
-import { RevokeSignatureButton } from './RevokeSignatureButton'
 import { UserRef } from './UserRef'
 
 type Props = {
@@ -26,11 +25,6 @@ type Props = {
   qcDescendants?: ReadonlySet<string>
   /** @deprecated Prefer qcInvalid. */
   qcFailed?: ReadonlySet<string>
-  /** Approver may revoke covering signatures from the list (#93). */
-  canRevoke?: boolean
-  /** Covering signature per commit id (only active / non-revoked entries). */
-  coveringByCommit?: ReadonlyMap<string, CoveringSignature>
-  onRevoked?: () => void
   /** Inline expand panel under the selected row. */
   renderExpanded?: (commit: Commit) => ReactNode
 }
@@ -46,9 +40,6 @@ export function CommitList({
   qcInvalid,
   qcDescendants,
   qcFailed,
-  canRevoke = false,
-  coveringByCommit,
-  onRevoked,
   renderExpanded,
 }: Props) {
   const base = `/n/${encodeURIComponent(namespace)}/r/${encodeURIComponent(repo)}`
@@ -78,14 +69,7 @@ export function CommitList({
           <ul className="commit-list">
             {g.items.map((c) => {
               const selected = selectedId === c.id
-              const covering = coveringByCommit?.get(c.id)
               const status = qcByCommit?.[c.id]
-              const showRevoke =
-                !selected &&
-                canRevoke &&
-                covering != null &&
-                !covering.revoked &&
-                !invalid?.has(c.id)
               const rowHref = selected && listHref
                 ? listHref
                 : `${base}/commits/${encodeURIComponent(c.id)}${linkSearch}`
@@ -129,47 +113,14 @@ export function CommitList({
                       <MetaPills type="commit" id={`${namespace}/${repo}#${c.id}`} />
                     </span>
                     <span className="commit-row-end">
-                      {invalid?.has(c.id) ? (
-                        <span className="ns-tag ns-tag-warn" data-testid="commit-qc-invalid">
-                          QC Invalid
-                        </span>
-                      ) : qcDescendants?.has(c.id) ? (
-                        <span className="ns-tag ns-tag-muted" data-testid="commit-qc-descendant">
-                          Descends from Invalid
-                        </span>
-                      ) : status ? (
-                        <span
-                          className={
-                            status === 'valid'
-                              ? 'ns-tag ns-tag-accent'
-                              : status === 'invalid'
-                                ? 'ns-tag ns-tag-warn'
-                                : 'ns-tag ns-tag-muted'
-                          }
-                          data-testid={`commit-qc-${status}`}
-                        >
-                          {qcStatusPillLabel(status)}
-                        </span>
-                      ) : null}
+                      <CommitQcTag
+                        status={status}
+                        invalid={invalid?.has(c.id)}
+                        descendsFromInvalid={qcDescendants?.has(c.id)}
+                      />
                       <span className="commit-sha mono">{c.id.slice(0, 7)}</span>
                     </span>
                   </Link>
-                  {showRevoke ? (
-                    <div
-                      className="commit-row-revoke"
-                      data-testid="commit-list-revoke"
-                      onClick={(e) => e.stopPropagation()}
-                      onKeyDown={(e) => e.stopPropagation()}
-                    >
-                      <RevokeSignatureButton
-                        signatureId={covering.signatureId}
-                        namespace={namespace}
-                        repo={repo}
-                        commitIds={[c.id]}
-                        onRevoked={onRevoked}
-                      />
-                    </div>
-                  ) : null}
                   {selected && renderExpanded ? renderExpanded(c) : null}
                 </li>
               )

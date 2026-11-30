@@ -31,7 +31,7 @@ describe('RBAC S32 submitAccessRequest payload', () => {
   })
 })
 
-describe('AuthzError (#93)', () => {
+describe('AuthzError', () => {
   it('carries the HTTP status and machine code from the BFF', async () => {
     globalThis.fetch = (async () =>
       new Response(JSON.stringify({ error: 'Approver role required', code: 'not_approver' }), {
@@ -39,7 +39,7 @@ describe('AuthzError (#93)', () => {
       })) as typeof fetch
     const { authzFetch, AuthzError } = await import('./authzApi')
     await assert.rejects(
-      () => authzFetch('/auth/signatures/s1/revoke', { method: 'GET' }),
+      () => authzFetch('/auth/merge-requests/mr1/complete', { method: 'POST', body: '{}' }),
       (err: unknown) => {
         assert.ok(err instanceof AuthzError)
         assert.equal(err.status, 403)

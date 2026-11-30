@@ -23,9 +23,34 @@ export type DispositionCommitRow = {
   id: string
   message: string
   author: string
+  email?: string
+  timestamp?: string
   currentQc?: CommitQcStatus
   /** Synthetic row for the merge commit created on complete. */
   isMergeCommit?: boolean
+}
+
+function rowTimeMs(row: DispositionCommitRow): number {
+  if (!row.timestamp) return 0
+  const t = new Date(row.timestamp).getTime()
+  return Number.isFinite(t) ? t : 0
+}
+
+/** Newest first; synthetic merge commit stays first (pending tip). */
+export function sortDispositionRows(
+  rows: readonly DispositionCommitRow[],
+): DispositionCommitRow[] {
+  const merge: DispositionCommitRow[] = []
+  const rest: DispositionCommitRow[] = []
+  for (const row of rows) {
+    if (row.isMergeCommit || row.id === MERGE_COMMIT_DISPOSITION_KEY) {
+      merge.push(row)
+    } else {
+      rest.push(row)
+    }
+  }
+  rest.sort((a, b) => rowTimeMs(b) - rowTimeMs(a) || a.id.localeCompare(b.id))
+  return [...merge, ...rest]
 }
 
 /** Default every listed commit (and optional merge sentinel) to Valid. */
@@ -110,6 +135,8 @@ export async function listUnsetTipCommits(
       id: c.id,
       message: c.message,
       author: c.author,
+      email: c.email,
+      timestamp: c.timestamp,
       currentQc: 'unset' as const,
     }))
 }

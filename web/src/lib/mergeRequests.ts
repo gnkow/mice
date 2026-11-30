@@ -56,6 +56,8 @@ export type MergeSigningPreview = {
     id: string
     message?: string
     author?: string
+    email?: string
+    timestamp?: string
     currentQc?: string
   }>
 }

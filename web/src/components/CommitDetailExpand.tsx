@@ -1,16 +1,16 @@
 import { Copy as ActionCopy, FolderOpen as ActionFolderOpen } from 'lucide-react'
-import { useId, useState } from 'react'
+import { useId, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAsync } from '../hooks/useAsync'
-import { fetchCoveringSignature } from '../lib/authzApi'
 import { qcStatusPillLabel, type CommitQcStatus } from '../lib/commitQc'
 import { fetchCommitDisposition } from '../lib/dispositionApi'
 import { compareEntries, listDirectory } from '../lib/oxen/api'
 import type { Commit, DiffEntry, DiffEntryStatus } from '../lib/oxen/types'
 import { formatRelativeTime } from '../lib/time'
+import { toAuthorKey } from '../lib/userRef'
+import { usePrincipalProfiles } from './CommitEmail'
 import { CommitDispositionPanel } from './CommitDispositionPanel'
 import { MetaBody } from './MetaPanel'
-import { RevokeSignatureButton } from './RevokeSignatureButton'
 import { SignedRecordReportButton } from './SignedRecordReportButton'
 import { UserRef } from './UserRef'
 
@@ -29,9 +29,7 @@ type Props = {
   commit: Commit
   /** List-row QC (may be stale vs disposition fetch). */
   listQc?: CommitQcStatus
-  descendsFromInvalid?: boolean
   canWrite?: boolean
-  canRevoke?: boolean
   canViewSignedRecord?: boolean
   signer?: { iss: string; sub: string } | null
   linkSearch?: string
@@ -56,9 +54,7 @@ export function CommitDetailExpand({
   repo,
   commit,
   listQc,
-  descendsFromInvalid = false,
   canWrite = false,
-  canRevoke = false,
   canViewSignedRecord = false,
   signer = null,
   linkSearch = '',
@@ -83,13 +79,6 @@ export function CommitDetailExpand({
   const dispositionDetail = useAsync(
     (signal) => fetchCommitDisposition(namespace, repo, commit.id, signal),
     [namespace, repo, commit.id],
-  )
-  const covering = useAsync(
-    (signal) =>
-      canRevoke
-        ? fetchCoveringSignature(namespace, repo, commit.id, signal)
-        : Promise.resolve(null),
-    [namespace, repo, commit.id, canRevoke],
   )
   const changedFiles = useAsync(
     async (signal): Promise<ChangedFile[]> => {
@@ -129,6 +118,11 @@ export function CommitDetailExpand({
     dispositionDetail.kind === 'ok' && dispositionDetail.data
       ? dispositionDetail.data.status
       : listQc
+  const profileAuthors = useMemo(() => {
+    const keys = [commit.author, disposedBy, ...historyRows.map((r) => r.actorKey)]
+    return [...new Set(keys.filter(Boolean).map((k) => toAuthorKey(k!)))]
+  }, [commit.author, disposedBy, historyRows])
+  const profiles = usePrincipalProfiles(profileAuthors)
   const absoluteTime = new Date(commit.timestamp).toLocaleString()
   const messageLines = (commit.message || '').split('\n')
   const messageSubject = messageLines[0]?.trim() || '(no message)'
@@ -138,7 +132,6 @@ export function CommitDetailExpand({
 
   function refresh() {
     dispositionDetail.reload()
-    covering.reload()
     onQcChanged?.()
   }
 
@@ -234,6 +227,7 @@ export function CommitDetailExpand({
                   <UserRef
                     author={commit.author}
                     storedEmail={commit.email}
+                    profiles={profiles}
                     interactive={false}
                   />
                 </dd>
@@ -357,7 +351,12 @@ export function CommitDetailExpand({
               </span>
               {disposedBy ? (
                 <span className="muted small">
-                  by <UserRef author={disposedBy} interactive={false} />
+                  by{' '}
+                  <UserRef
+                    author={disposedBy}
+                    profiles={profiles}
+                    interactive={false}
+                  />
                   {historyRows[0] ? (
                     <>
                       {' '}
@@ -376,25 +375,6 @@ export function CommitDetailExpand({
               ) : null}
             </div>
 
-            {detailQc === 'invalid' ? (
-              <p
-                className="flash flash-warn qc-invalid-warning"
-                role="status"
-                data-testid="commit-detail-qc-invalid"
-              >
-                This commit is <strong>Invalid</strong>. Pins and jobs may still
-                use it; review before regulated release.
-              </p>
-            ) : descendsFromInvalid ? (
-              <p
-                className="flash flash-warn qc-invalid-warning"
-                role="status"
-                data-testid="commit-detail-qc-descendant"
-              >
-                This commit descends from an <strong>Invalid</strong> commit.
-              </p>
-            ) : null}
-
             {historyRows.length > 0 ? (
               <ul
                 className="disposition-history-list"
@@ -411,7 +391,11 @@ export function CommitDetailExpand({
                     >
                       {row.status === 'valid' ? 'Valid' : 'Invalid'}
                     </span>
-                    <UserRef author={row.actorKey} interactive={false} />
+                    <UserRef
+                      author={row.actorKey}
+                      profiles={profiles}
+                      interactive={false}
+                    />
                     <time
                       className="muted small"
                       dateTime={row.at}
@@ -435,13 +419,7 @@ export function CommitDetailExpand({
               </p>
             )}
 
-            {canViewSignedRecord ||
-            canWrite ||
-            (canRevoke &&
-              covering.kind === 'ok' &&
-              covering.data?.signature &&
-              !covering.data.signature.revoked &&
-              detailQc !== 'invalid') ? (
+            {canViewSignedRecord || canWrite ? (
               <div className="commit-detail-tab-actions is-end">
                 {canViewSignedRecord ? (
                   <SignedRecordReportButton
@@ -461,19 +439,6 @@ export function CommitDetailExpand({
                     currentQc={detailQc}
                     signer={signer}
                     onDone={refresh}
-                  />
-                ) : null}
-                {canRevoke &&
-                covering.kind === 'ok' &&
-                covering.data?.signature &&
-                !covering.data.signature.revoked &&
-                detailQc !== 'invalid' ? (
-                  <RevokeSignatureButton
-                    signatureId={covering.data.signature.signatureId}
-                    namespace={namespace}
-                    repo={repo}
-                    commitIds={[commit.id]}
-                    onRevoked={refresh}
                   />
                 ) : null}
               </div>

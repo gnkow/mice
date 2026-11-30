@@ -113,19 +113,11 @@ export type {
   SelfMergeDecision,
 } from './lib/selfMerge.js'
 export {
-  revokeSignature,
-  revertSignatureRevocation,
   anyCommitQcFailed,
   resolveSignatureForMergeRequest,
   resolveSignatureCoveringCommit,
 } from './lib/signatureRevoke.js'
 export type {
-  SignatureRevocation,
-  RevokeSignatureInput,
-  RevokeSignatureResult,
-  SignatureRevocationRevert,
-  RevertSignatureRevocationInput,
-  RevertSignatureRevocationResult,
   ResolvedSignatureRef,
 } from './lib/signatureRevoke.js'
 export {

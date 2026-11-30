@@ -9,7 +9,7 @@ import { StateBlock } from '../components/StateBlock'
 import { useAsync } from '../hooks/useAsync'
 import { useCommitQc } from '../hooks/useCommitQc'
 import { fetchAuthMe } from '../lib/auth'
-import { fetchCoveringSignature, fetchRepoPermissions } from '../lib/authzApi'
+import { fetchRepoPermissions } from '../lib/authzApi'
 import {
   getRootCommit,
   listAllCommits,
@@ -51,8 +51,6 @@ export function CommitsPage() {
   const me = useAsync((signal) => fetchAuthMe(signal), [])
   const signer =
     me.kind === 'ok' && me.data.authenticated ? me.data.user : null
-  const canRevoke =
-    repoPerms.kind === 'ok' && repoPerms.data.isApprover === true
   const canWrite =
     repoPerms.kind === 'ok' && repoPerms.data.contentsWrite === true
   const canViewSignedRecord =
@@ -100,41 +98,6 @@ export function CommitsPage() {
     const stillVisible = active.data.commits.some((c) => c.id === commitId)
     if (!stillVisible) navigate(listHref, { replace: true })
   }, [active, commitId, listHref, navigate])
-
-  const listCommits =
-    active.kind === 'ok' ? active.data.commits : null
-  const validCommitKey = useMemo(() => {
-    if (!canRevoke || !listCommits) return ''
-    return listCommits
-      .filter((c) => qc[c.id] === 'valid')
-      .map((c) => c.id)
-      .join(',')
-  }, [canRevoke, listCommits, qc])
-
-  /** List rows: covering signatures for Valid commits (branch-invariant). */
-  const listCovering = useAsync(
-    async (signal) => {
-      const ids = validCommitKey ? validCommitKey.split(',').filter(Boolean) : []
-      const map = new Map<string, { signatureId: string; revoked: boolean }>()
-      if (!canRevoke || ids.length === 0) return map
-      await Promise.all(
-        ids.map(async (id) => {
-          try {
-            const res = await fetchCoveringSignature(namespace, repo, id, signal)
-            if (res.signature && !res.signature.revoked) {
-              map.set(id, res.signature)
-            }
-          } catch {
-            /* ignore — row simply omits revoke */
-          }
-        }),
-      )
-      return map
-    },
-    [namespace, repo, canRevoke, validCommitKey],
-  )
-  const coveringByCommit =
-    listCovering.kind === 'ok' ? listCovering.data : undefined
 
   function setHistoryParams(nextRevision: string, nextPath: string) {
     const next: Record<string, string> = { branch: nextRevision }
@@ -299,26 +262,17 @@ export function CommitsPage() {
                 qcByCommit={qc}
                 qcInvalid={qcInvalid}
                 qcDescendants={qcDescendants}
-                canRevoke={canRevoke}
-                coveringByCommit={coveringByCommit}
-                onRevoked={() => {
-                  listCovering.reload()
-                  reloadQc()
-                }}
                 renderExpanded={(c) => (
                   <CommitDetailExpand
                     namespace={namespace}
                     repo={repo}
                     commit={c}
                     listQc={qc[c.id]}
-                    descendsFromInvalid={qcDescendants.has(c.id)}
                     canWrite={canWrite}
-                    canRevoke={canRevoke}
                     canViewSignedRecord={canViewSignedRecord}
                     signer={signer}
                     linkSearch={linkSearch}
                     onQcChanged={() => {
-                      listCovering.reload()
                       reloadQc()
                     }}
                   />

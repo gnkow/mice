@@ -36,7 +36,6 @@ import {
   type AuditVerifyResult,
 } from '../lib/audit'
 import { signatureEvidenceSections } from '../lib/signatureEvidence'
-import { revocableSignatureId, revokedSignatureIds } from '../lib/signatureRevoke'
 
 const FILTER_KEYS = [
   'since',
@@ -522,8 +521,6 @@ export function AuditPage() {
   )
   const orphanIntents = useMemo(() => unpairedIntentEvents(events ?? []), [events])
   const agedOrphans = useMemo(() => agedOrphanIntentEvents(events ?? []), [events])
-  const revoked = useMemo(() => revokedSignatureIds(events ?? []), [events])
-
   async function onExport(format: AuditExportFormat) {
     setExporting(format)
     setExportError(null)
@@ -869,7 +866,6 @@ export function AuditPage() {
                     <td className="audit-col-actions">
                       <div className="audit-signature-actions btn-row">
                         <SignatureEvidence event={ev} />
-                        <SignatureRevokedTag event={ev} revoked={revoked} />
                       </div>
                     </td>
                   </tr>
@@ -880,26 +876,6 @@ export function AuditPage() {
         )}
       </StateBlock>
     </main>
-  )
-}
-
-/**
- * Auditor observation only: show Revoked when a linked revocation exists.
- * Approvers revoke from repo Settings → Signatures (#93); roles stay separate.
- */
-function SignatureRevokedTag({
-  event,
-  revoked,
-}: {
-  event: AuditEvent
-  revoked: Set<string>
-}) {
-  const signatureId = revocableSignatureId(event.action, event.detail, event.signature_id)
-  if (!signatureId || !revoked.has(signatureId)) return null
-  return (
-    <p className="small" data-testid="signature-revoked-tag">
-      <span className="ns-tag ns-tag-warn">Revoked</span>
-    </p>
   )
 }
 

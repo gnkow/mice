@@ -1,6 +1,14 @@
+import { useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { useCommitQc } from '../hooks/useCommitQc'
+import {
+  qcStatusPillLabel,
+  type CommitQcStatus,
+  type QcCommit,
+} from '../lib/commitQc'
 import type { FileVersion, LineageOp } from '../lib/lineage'
 import { formatRelativeTime } from '../lib/time'
+import { QcInvalidWarning } from './QcInvalidWarning'
 
 type Props = {
   operations: LineageOp[]
@@ -8,6 +16,26 @@ type Props = {
   repo: string
   branch: string
   focusPath?: string
+}
+
+function lineageQcCommits(operations: LineageOp[]): QcCommit[] {
+  const ids = new Set<string>()
+  for (const op of operations) {
+    if (op.commitId) ids.add(op.commitId)
+    for (const v of [...op.inputs, ...op.outputs]) {
+      if (v.commitId) ids.add(v.commitId)
+    }
+  }
+  return [...ids].map((id) => ({ id, parent_ids: [] }))
+}
+
+function qcTitleSuffix(
+  commitId: string | undefined,
+  qc: Record<string, CommitQcStatus>,
+): string {
+  if (!commitId) return ''
+  const status = qc[commitId]
+  return status ? ` · ${qcStatusPillLabel(status)}` : ''
 }
 
 type GraphNode =
@@ -256,7 +284,10 @@ export function LineageGraph({
   focusPath,
 }: Props) {
   const navigate = useNavigate()
+  const qcCommits = useMemo(() => lineageQcCommits(operations), [operations])
+  const { qc, summary: qcSummary } = useCommitQc(namespace, repo, qcCommits)
   const { nodes, edges } = buildGraph(operations)
+
   if (nodes.length === 0) return null
 
   const maxLayer = Math.max(...nodes.map((n) => n.layer), 0)
@@ -298,6 +329,13 @@ export function LineageGraph({
 
   return (
     <div className="lineage-graph-wrap" data-testid="lineage-graph">
+      <QcInvalidWarning
+        namespace={namespace}
+        repo={repo}
+        summary={qcSummary}
+        scope="this lineage"
+        advice="Review Invalid commits before restoring or releasing this file."
+      />
       <svg
         className="lineage-graph"
         viewBox={`0 0 ${width} ${height}`}
@@ -387,7 +425,7 @@ export function LineageGraph({
                   {derived ? '*' : ''}
                 </text>
                 <title>
-                  {`${n.op.kind} · ${n.op.source}${low ? ' · low confidence' : ''} · ${new Date(n.op.ts).toLocaleString()}${jobId ? ` · job ${jobId}` : n.op.commitId ? ` · commit ${n.op.commitId.slice(0, 8)}` : ''}`}
+                  {`${n.op.kind} · ${n.op.source}${low ? ' · low confidence' : ''} · ${new Date(n.op.ts).toLocaleString()}${jobId ? ` · job ${jobId}` : n.op.commitId ? ` · commit ${n.op.commitId.slice(0, 8)}` : ''}${qcTitleSuffix(n.op.commitId, qc)}`}
                 </title>
               </g>
             )
@@ -396,6 +434,15 @@ export function LineageGraph({
           const focused =
             focusPath != null && n.version.path === focusPath
           const hash = n.version.contentHash?.slice(0, 8) ?? '—'
+          const versionQc = n.version.commitId
+            ? qc[n.version.commitId]
+            : undefined
+          const versionWarn =
+            versionQc === 'invalid'
+              ? ' lineage-node-qc-invalid'
+              : versionQc === 'valid'
+                ? ' lineage-node-qc-valid'
+                : ''
           return (
             <g
               key={n.id}
@@ -412,7 +459,7 @@ export function LineageGraph({
               }}
             >
               <rect
-                className={`lineage-node-version${focused ? ' focus' : ''}`}
+                className={`lineage-node-version${focused ? ' focus' : ''}${versionWarn}`}
                 width={NODE_W}
                 height={NODE_H}
                 rx={8}
@@ -432,9 +479,12 @@ export function LineageGraph({
                 textAnchor="middle"
               >
                 {hash}
+                {versionQc && versionQc !== 'unset'
+                  ? ` · ${versionQc === 'valid' ? 'Valid' : 'Invalid'}`
+                  : ''}
               </text>
               <title>
-                {`${n.version.path}${n.version.contentHash ? ` @ ${n.version.contentHash}` : ''}${n.version.commitId ? ` (${n.version.commitId.slice(0, 8)})` : ''}`}
+                {`${n.version.path}${n.version.contentHash ? ` @ ${n.version.contentHash}` : ''}${n.version.commitId ? ` (${n.version.commitId.slice(0, 8)})` : ''}${qcTitleSuffix(n.version.commitId, qc)}`}
               </title>
             </g>
           )

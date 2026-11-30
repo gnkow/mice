@@ -148,9 +148,9 @@ test.describe('06 signing ceremony UI (#92)', () => {
     await expect(dialog.getByLabel('Change-control id')).toBeVisible()
 
     await dialog.getByLabel('Reason').fill('Approve assay feature into main for release')
-    await dialog.getByRole('button', { name: /Review signature/i }).click()
+    await dialog.getByRole('button', { name: /^Review$/i }).click()
     await expect(dialog.getByRole('heading', { name: /Electronic signature/i })).toBeVisible()
-    await expect(dialog.getByRole('button', { name: /Sign and complete merge/i })).toBeVisible()
+    await expect(dialog.getByRole('button', { name: /Sign and Merge/i })).toBeVisible()
   })
 
   test('TC-GXP-92-02: content change after display invalidates pending signature', async ({
@@ -206,8 +206,8 @@ test.describe('06 signing ceremony UI (#92)', () => {
 
     const dialog = await openApproveCeremony(page)
     await dialog.getByLabel('Reason').fill('Approve assay feature into main for release')
-    await dialog.getByRole('button', { name: /Review signature/i }).click()
-    await dialog.getByRole('button', { name: /Sign and complete merge/i }).click()
+    await dialog.getByRole('button', { name: /^Review$/i }).click()
+    await dialog.getByRole('button', { name: /Sign and Merge/i }).click()
 
     await expect(dialog.getByRole('alert')).toContainText(/Content changed after display/i)
   })
@@ -243,8 +243,8 @@ test.describe('06 signing ceremony UI (#92)', () => {
 
     const dialog = await openApproveCeremony(page)
     await dialog.getByLabel('Reason').fill('Approve assay feature into main for release')
-    await dialog.getByRole('button', { name: /Review signature/i }).click()
-    await dialog.getByRole('button', { name: /Sign and complete merge/i }).click()
+    await dialog.getByRole('button', { name: /^Review$/i }).click()
+    await dialog.getByRole('button', { name: /Sign and Merge/i }).click()
 
     await expect(dialog.getByTestId('merge-sign-error')).toContainText(/Approver role/i)
   })
@@ -274,10 +274,14 @@ test.describe('06 signing ceremony UI (#92)', () => {
 
     const dialog = await openApproveCeremony(page)
     await dialog.getByLabel('Reason').fill('Approve assay feature into main for release')
-    await dialog.getByRole('button', { name: /Review signature/i }).click()
-    await dialog.getByRole('button', { name: /Sign and complete merge/i }).click()
+    await dialog.getByRole('button', { name: /^Review$/i }).click()
+    await dialog.getByRole('button', { name: /Sign and Merge/i }).click()
 
     await expectSigningChallenge(page, /Confirm it's you/i, 'step_up', /fresh sign-in/i)
+    // Merge modal must yield to the interstitial (otherwise Sign and Merge
+    // stays on top and the step-up looks like a silent no-op).
+    await expect(page.getByRole('button', { name: /Sign and Merge/i })).toHaveCount(0)
+    await expect(page.getByRole('heading', { name: /Electronic signature/i })).toHaveCount(0)
   })
 
   test('TC-GXP-92-05: audit unavailable refusal is announced', async ({ page }) => {
@@ -311,8 +315,8 @@ test.describe('06 signing ceremony UI (#92)', () => {
 
     const dialog = await openApproveCeremony(page)
     await dialog.getByLabel('Reason').fill('Approve assay feature into main for release')
-    await dialog.getByRole('button', { name: /Review signature/i }).click()
-    await dialog.getByRole('button', { name: /Sign and complete merge/i }).click()
+    await dialog.getByRole('button', { name: /^Review$/i }).click()
+    await dialog.getByRole('button', { name: /Sign and Merge/i }).click()
 
     await expect(dialog.getByTestId('merge-sign-error')).toContainText(/Audit is unavailable/i)
   })
