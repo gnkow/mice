@@ -72,6 +72,54 @@ test.describe('upload (unified size-aware flow)', () => {
     await expect(ok).toContainText('ws-note.txt')
   })
 
+  test('L-03: interrupted large upload resumes from checkpoint', async ({
+    page,
+    seededRepo,
+  }) => {
+    await createBranch(seededRepo.namespace, seededRepo.repo, 'resume-wip', 'main')
+    await mintSession(page, { mfa: true })
+    const chunky = makeChunkyTemp()
+    const chunkyName = path.basename(chunky)
+    try {
+      const dialog = await openUploadModal(page, seededRepo, 'resume-wip')
+      await dialog.locator('input[name="file"]').setInputFiles(chunky)
+      let chunkPuts = 0
+      await page.route('**/versions/**/chunks**', async (route) => {
+        if (route.request().method() !== 'PUT') {
+          await route.continue()
+          return
+        }
+        chunkPuts += 1
+        if (chunkPuts === 2) {
+          await route.fulfill({ status: 503, body: 'injected interrupt' })
+          return
+        }
+        await route.continue()
+      })
+      await dialog
+        .getByLabel('Commit message')
+        .fill('E2E resume after injected chunk failure')
+      await dialog.getByRole('button', { name: 'Upload' }).click()
+      await expect(page.locator('p.error').first()).toBeVisible({ timeout: 120_000 })
+      await page.unroute('**/versions/**/chunks**')
+
+      const dialog2 = await openUploadModal(page, seededRepo, 'resume-wip')
+      await dialog2.locator('input[name="file"]').setInputFiles(chunky)
+      await dialog2
+        .getByLabel('Commit message')
+        .fill('E2E resume after injected chunk failure')
+      await dialog2.getByRole('button', { name: 'Upload' }).click()
+      await completeUploadCeremonyIfShown(page)
+      const ok = page.locator('.manage-files-toast.flash-success, .flash-success').first()
+      await expect(ok).toContainText(/Uploaded 1 file/, { timeout: 120_000 })
+      await expect(ok).toContainText(/resumed from/i)
+      await page.goto(repoPath(seededRepo, '/tree/resume-wip'))
+      await expect(fileNameLink(page, chunkyName)).toBeVisible({ timeout: 30_000 })
+    } finally {
+      fs.unlinkSync(chunky)
+    }
+  })
+
   test('L-01: chunked path used for large files', async ({
     page,
     seededRepo,

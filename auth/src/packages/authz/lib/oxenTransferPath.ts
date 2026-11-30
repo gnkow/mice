@@ -75,13 +75,16 @@ export function classifyVersionsTransfer(
   if (m === 'QUERY') {
     return { action: 'versions.query', recognized: true, phase: 'versions.query' }
   }
-  // Version create / chunk PUT/POST (authz remaps to push @ write).
+  // Version create / chunk PUT/POST / upload-session parts (authz → push @ write).
   if (m === 'POST' || m === 'PUT') {
-    const isChunk = rest.length >= 3 && rest[2] === 'chunks'
+    const isLegacyChunk = rest.length >= 3 && rest[2] === 'chunks'
+    const isSessionPart =
+      rest[1] === 'uploads' && rest.length >= 5 && rest[3] === 'parts'
+    const isSessionBegin = rest[1] === 'uploads' && rest.length === 2 && m === 'POST'
     return {
       action: 'commit.upload',
       recognized: true,
-      phase: isChunk ? 'chunk' : 'create',
+      phase: isLegacyChunk || isSessionPart ? 'chunk' : isSessionBegin ? 'create' : 'create',
     }
   }
   if (isRead) return { action: 'repo.read', recognized: true, phase: 'read' }

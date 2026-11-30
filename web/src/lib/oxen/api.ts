@@ -42,6 +42,13 @@ import type {
 } from './types'
 import { OxenApiError } from './types'
 import { xxh128File } from './hash'
+import {
+  chunkOffsetsFrom,
+  clearLargeUploadCheckpoint,
+  loadLargeUploadCheckpoint,
+  resumeOffsetFromCheckpoint,
+  saveLargeUploadCheckpoint,
+} from './uploadResume'
 
 function repoBase(namespace: string, repo: string) {
   return `/api/repos/${encodeURIComponent(namespace)}/${encodeURIComponent(repo)}`
@@ -1268,6 +1275,9 @@ export function createFolder(
  * Chunked large-file upload (XXH3-128 version id), optionally staged into a workspace.
  * Without `workspaceId`, oxen only stores the blob — it does not appear on any branch.
  * Prefer {@link uploadLargeFileToBranch} for Manage Files / tree uploads.
+ *
+ * Interrupted uploads resume from a same-origin checkpoint (#170): chunk PUTs
+ * continue at the next offset; oxen retains already-received chunks.
  * @see https://docs.oxen.ai/http-api/large-file-upload
  */
 export async function uploadLargeFile(
@@ -1280,7 +1290,7 @@ export async function uploadLargeFile(
     onProgress?: (p: LargeUploadProgress) => void
     signal?: AbortSignal
   } = {},
-): Promise<{ versionId: string; numChunks: number }> {
+): Promise<{ versionId: string; numChunks: number; resumedFromOffset?: number }> {
   const { dstDir = '', workspaceId, onProgress, signal } = opts
   onProgress?.({
     phase: 'hash',
@@ -1291,12 +1301,23 @@ export async function uploadLargeFile(
   })
   const versionId = await xxh128File(file)
   const chunksTotal = Math.max(1, Math.ceil(file.size / LARGE_CHUNK))
+  const identity = {
+    namespace,
+    repo,
+    hash: versionId,
+    size: file.size,
+  }
+  const checkpoint = loadLargeUploadCheckpoint(identity)
+  const startOffset = resumeOffsetFromCheckpoint(checkpoint, file.size)
+  const offsets = chunkOffsetsFrom(startOffset, file.size, LARGE_CHUNK)
+  // complete expects the total number of chunks for the whole file, not the resume slice.
+  const numChunksForComplete = chunksTotal
 
   onProgress?.({
     phase: 'create',
-    bytesSent: 0,
+    bytesSent: startOffset,
     totalBytes: file.size,
-    chunksDone: 0,
+    chunksDone: Math.floor(startOffset / LARGE_CHUNK),
     chunksTotal,
   })
   await oxenFetch<StatusMessage>(
@@ -1313,20 +1334,17 @@ export async function uploadLargeFile(
     },
   )
 
-  let offset = 0
-  let chunksDone = 0
-  while (offset < file.size) {
-    const end = Math.min(offset + LARGE_CHUNK, file.size)
-    const chunk = file.slice(offset, end)
+  let offset = startOffset
+  let chunksDone = Math.floor(startOffset / LARGE_CHUNK)
+  const { apiBase } = loadSettings()
+  for (const chunkOffset of offsets) {
+    const end = Math.min(chunkOffset + LARGE_CHUNK, file.size)
+    const chunk = file.slice(chunkOffset, end)
     const bytes = new Uint8Array(await chunk.arrayBuffer())
-    const { apiBase } = loadSettings()
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/octet-stream',
-    }
-    const url = `${apiBase}${repoBase(namespace, repo)}/versions/${encodeURIComponent(versionId)}/chunks?offset=${offset}`
+    const url = `${apiBase}${repoBase(namespace, repo)}/versions/${encodeURIComponent(versionId)}/chunks?offset=${chunkOffset}`
     const res = await fetch(url, {
       method: 'PUT',
-      headers,
+      headers: { 'Content-Type': 'application/octet-stream' },
       body: bytes,
       signal,
       credentials: 'same-origin',
@@ -1337,6 +1355,12 @@ export async function uploadLargeFile(
     }
     offset = end
     chunksDone += 1
+    saveLargeUploadCheckpoint({
+      ...identity,
+      fileName: file.name,
+      nextOffset: offset,
+      updatedAt: Date.now(),
+    })
     onProgress?.({
       phase: 'chunks',
       bytesSent: offset,
@@ -1350,7 +1374,7 @@ export async function uploadLargeFile(
     phase: 'complete',
     bytesSent: file.size,
     totalBytes: file.size,
-    chunksDone,
+    chunksDone: numChunksForComplete,
     chunksTotal,
   })
   await oxenFetch<StatusMessage>(
@@ -1363,7 +1387,7 @@ export async function uploadLargeFile(
             hash: versionId,
             file_name: file.name,
             dst_dir: dstDir || undefined,
-            num_chunks: chunksDone,
+            num_chunks: numChunksForComplete,
           },
         ],
         workspace_id: workspaceId,
@@ -1371,8 +1395,13 @@ export async function uploadLargeFile(
       signal,
     },
   )
+  clearLargeUploadCheckpoint(identity)
 
-  return { versionId, numChunks: chunksDone }
+  return {
+    versionId,
+    numChunks: numChunksForComplete,
+    ...(startOffset > 0 ? { resumedFromOffset: startOffset } : {}),
+  }
 }
 
 /**
@@ -1392,7 +1421,7 @@ export async function uploadLargeFileToBranch(
     /** When set, reuse this workspace (caller owns create/merge/delete). */
     workspaceId?: string
   } = {},
-): Promise<{ versionId: string; numChunks: number }> {
+): Promise<{ versionId: string; numChunks: number; resumedFromOffset?: number }> {
   const { dstDir, message, onProgress, signal, workspaceId: existingWs } = opts
   const ownsWorkspace = !existingWs
   let workspaceId = existingWs

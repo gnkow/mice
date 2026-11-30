@@ -174,8 +174,12 @@ export function ManageFilesMenu({
                 onProgress: setProgress,
               },
             )
+            const resumeNote =
+              result.resumedFromOffset && result.resumedFromOffset > 0
+                ? `, resumed from ${formatBytes(result.resumedFromOffset)}`
+                : ''
             results.push(
-              `${file.name} (chunked, ${formatBytes(file.size)}, ${result.numChunks} chunks)`,
+              `${file.name} (chunked, ${formatBytes(file.size)}, ${result.numChunks} chunks${resumeNote})`,
             )
           }
           setProgress({
@@ -287,7 +291,8 @@ export function ManageFilesMenu({
           <p className="muted small">
             Files under {formatBytes(UPLOAD_LARGE_THRESHOLD)} use a direct
             commit upload; larger files are chunked, staged, then committed to
-            this branch.
+            this branch. Interrupted large uploads resume from the last received
+            chunk in this browser.
           </p>
           <form className="form" onSubmit={onUpload}>
             <label>

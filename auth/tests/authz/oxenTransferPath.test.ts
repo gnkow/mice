@@ -43,6 +43,23 @@ describe('oxenTransferPath (#162)', () => {
     assert.equal(c.phase, 'chunk')
   })
 
+  it('classifies versions/uploads begin and parts as transfer Write', () => {
+    const begin = classifyVersionsTransfer('POST', ['versions', 'uploads'])
+    assert.ok(begin && begin !== 'unclassified')
+    assert.equal(begin.action, 'commit.upload')
+    assert.equal(begin.phase, 'create')
+    const part = classifyVersionsTransfer('PUT', [
+      'versions',
+      'uploads',
+      'uid',
+      'parts',
+      '1',
+    ])
+    assert.ok(part && part !== 'unclassified')
+    assert.equal(part.action, 'commit.upload')
+    assert.equal(part.phase, 'chunk')
+  })
+
   it('maps transfer mutations to authz push (Write floor)', () => {
     assert.equal(
       authzActionForTransfer('POST', '/api/repos/n/r/commits/upload', 'commit.upload'),
