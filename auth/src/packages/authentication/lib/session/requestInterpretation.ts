@@ -170,6 +170,22 @@ export function classifyPath(method: string, pathname: string): PathClassificati
       return { action: 'unclassified', ...scoped, recognized: false }
     }
 
+    // URL import (not zip `/import/upload/…`): recognized so the proxy can refuse with a
+    // clear disabled error until allowlist / SSRF controls exist (06 / #161).
+    if (rest[0] === 'import' && rest[1] !== 'upload' && !isRead) {
+      const branch = rest[1] ? safeDecode(rest[1]) : undefined
+      const filePath = rest.slice(2).map(safeDecode).join('/')
+      return {
+        action: 'import.url',
+        ...scoped,
+        recognized: true,
+        detail: {
+          ...(branch ? { branch } : {}),
+          ...(filePath ? { path: filePath } : {}),
+        },
+      }
+    }
+
     if (m === 'DELETE' && rest.length === 0) {
       return { action: 'repo.delete', ...scoped, recognized: true }
     }

@@ -1,4 +1,4 @@
-import '../../../../db/testSchema.js'
+import '../../db/testSchema.js'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { interpretRequest } from '../../../src/packages/authentication/lib/session/requestInterpretation.js'
@@ -28,6 +28,26 @@ const ROWS: Row[] = [
   { method: 'POST', path: '/api/repos/n/r/commits/upload', audit: 'commit.upload', authz: 'push', minRole: 'write', ns: 'n', repo: 'r' },
   { method: 'POST', path: '/api/repos/n/r/commits/abc/complete', audit: 'commit.publish', authz: 'push', minRole: 'write', ns: 'n', repo: 'r' },
   { method: 'QUERY', path: '/api/repos/n/r/versions', audit: 'versions.query', authz: 'versions.query', minRole: 'read', ns: 'n', repo: 'r' },
+  // URL import: recognized so the proxy can refuse with a clear disabled error (06 / #161).
+  {
+    method: 'POST',
+    path: '/api/repos/n/r/import/main/data.csv',
+    audit: 'import.url',
+    authz: 'import.url',
+    minRole: 'write',
+    ns: 'n',
+    repo: 'r',
+  },
+  // Zip import path is not URL import (classified separately later).
+  {
+    method: 'POST',
+    path: '/api/repos/n/r/import/upload/main/dir',
+    audit: 'unclassified',
+    authz: 'unclassified',
+    minRole: 'admin',
+    ns: 'n',
+    repo: 'r',
+  },
   // Unknown mutating route: refused by the proxy (recognized=false); role floor unused.
   { method: 'POST', path: '/api/repos/n/r/mystery', audit: 'unclassified', authz: 'unclassified', minRole: 'admin', ns: 'n', repo: 'r' },
 ]

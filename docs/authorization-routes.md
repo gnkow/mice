@@ -68,8 +68,9 @@ Minimum roles below are collaborator floors (`hasRepoPermission`), except lifecy
 | `POST /api/repos/:ns/:repo/commits/:id/complete` | POST | `commit.publish` | `push` | write | Publish commit |
 | `QUERY /api/repos/:ns/:repo/versions` | QUERY | `versions.query` | `versions.query` | read | Query versions |
 | `POST /api/repos/:ns/:repo/versions/**` | POST | `commit.upload` | `push` | write | Version push transport |
+| `POST /api/repos/:ns/:repo/import/**` (not `import/upload`) | POST | `import.url` | `import.url` | write | URL import — BFF refuses with `url_import_disabled` |
 
-**Note**: `authzActionForPath` remaps transport paths for authorization. Uploads audit as `commit.upload`; `…/complete` audits as `commit.publish`. Both authorize as `push` (write). Unknown mutating paths are **rejected** (not audited as a catch-all operation).
+**Note**: `authzActionForPath` remaps transport paths for authorization. Uploads audit as `commit.upload`; `…/complete` audits as `commit.publish`. Both authorize as `push` (write). URL import is classified then refused (`403`, `url_import_disabled`) for every role. Unknown mutating paths are **rejected** (not audited as a catch-all operation).
 
 ## Action Minimum Roles
 
@@ -88,6 +89,7 @@ The `ACTION_MIN_ROLE` table in `authzPathMap.ts` defines the minimum repo role p
 | `repo.create` | write |
 | `push` | write |
 | `versions.query` | read |
+| `import.url` | write |
 | `workspace.*` | write (prefix match via `ACTION_PREFIX_MIN_ROLE`) |
 
 `repo.create` appears in `ACTION_MIN_ROLE` so `interpretRequest` can label `POST /api/repos`, but **authorization ignores that floor** and uses the namespace create gate instead.

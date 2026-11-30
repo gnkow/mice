@@ -1,10 +1,9 @@
-import { Download as ActionDownload, FileArchive as ActionFileArchive, Files as ActionFiles, FolderPlus as ActionFolderPlus, Import as ActionImport, Link as ActionLink, Plus as ActionPlus, Upload as ActionUpload, X as ActionX } from 'lucide-react'
+import { Download as ActionDownload, Files as ActionFiles, FolderPlus as ActionFolderPlus, Import as ActionImport, Plus as ActionPlus, Upload as ActionUpload, X as ActionX } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import {
   createFolder,
   exportZip,
-  importFromUrl,
   triggerDownload,
   uploadFile,
   uploadLargeFile,
@@ -52,10 +51,7 @@ export function ManageFilesMenu({
   const [folderName, setFolderName] = useState('')
   const [folderMessage, setFolderMessage] = useState('')
 
-  // Import
-  const [importMode, setImportMode] = useState<'url' | 'zip'>('url')
-  const [downloadUrl, setDownloadUrl] = useState('')
-  const [importPath, setImportPath] = useState('')
+  // Import (zip only — URL import disabled until SSRF controls exist)
   const [zipDir, setZipDir] = useState(path)
   const [importMessage, setImportMessage] = useState('')
 
@@ -177,24 +173,6 @@ export function ManageFilesMenu({
         folderMessage.trim() || undefined,
       )
       setInfo(`Created folder ${folderName.trim()}`)
-      setModal(null)
-    })
-  }
-
-  function onImportUrl(e: FormEvent) {
-    e.preventDefault()
-    void run(async () => {
-      const dest = importPath.trim()
-      if (!dest) throw new Error('Destination path is required')
-      const res = await importFromUrl(
-        namespace,
-        repo,
-        branch,
-        dest,
-        downloadUrl.trim(),
-        importMessage.trim() || 'Import from URL',
-      )
-      setInfo(`Imported → commit ${res.commit.id.slice(0, 8)}`)
       setModal(null)
     })
   }
@@ -380,117 +358,54 @@ export function ManageFilesMenu({
       )}
 
       {modal === 'import' && (
-        <Modal title="Import" onClose={close} wide>
-          <div className="tab-bar" role="tablist">
-            <button
-              type="button"
-              role="tab"
-              className={importMode === 'url' ? 'active' : ''}
-              aria-selected={importMode === 'url'}
-              onClick={() => setImportMode('url')}
-            >
-              <ActionLink size={14} aria-hidden="true" className="button-label-icon" />From URL
-            </button>
-            <button
-              type="button"
-              role="tab"
-              className={importMode === 'zip' ? 'active' : ''}
-              aria-selected={importMode === 'zip'}
-              onClick={() => setImportMode('zip')}
-            >
-              <ActionFileArchive size={14} aria-hidden="true" className="button-label-icon" />Zip archive
-            </button>
-          </div>
-          {importMode === 'url' ? (
-            <form className="form" onSubmit={onImportUrl}>
-              <label>
-                Download URL
-                <input
-                  value={downloadUrl}
-                  onChange={(e) => setDownloadUrl(e.target.value)}
-                  placeholder="https://…"
-                  required
-                  disabled={busy}
-                />
-              </label>
-              <label>
-                Destination path
-                <input
-                  value={importPath}
-                  onChange={(e) => setImportPath(e.target.value)}
-                  placeholder="imports/file.csv"
-                  required
-                  disabled={busy}
-                />
-              </label>
-              <label>
-                Commit message
-                <input
-                  value={importMessage}
-                  onChange={(e) => setImportMessage(e.target.value)}
-                  placeholder="Import from URL"
-                  disabled={busy}
-                />
-              </label>
-              <div className="modal-actions btn-row">
-                <button
-                  type="button"
-                  className="btn ghost"
-                  onClick={close}
-                  disabled={busy}
-                >
-                  <ActionX size={14} aria-hidden="true" className="button-label-icon" />Cancel
-                </button>
-                <button className="btn" type="submit" disabled={busy}>
-                  <ActionImport size={14} aria-hidden="true" className="button-label-icon" />{busy ? 'Importing…' : 'Import'}
-                </button>
-              </div>
-            </form>
-          ) : (
-            <form className="form" onSubmit={onImportZip}>
-              <label>
-                Destination directory
-                <input
-                  value={zipDir}
-                  onChange={(e) => setZipDir(e.target.value)}
-                  placeholder="empty = branch root"
-                  disabled={busy}
-                />
-              </label>
-              <label>
-                Zip file
-                <input
-                  name="file"
-                  type="file"
-                  accept=".zip,application/zip"
-                  required
-                  disabled={busy}
-                />
-              </label>
-              <label>
-                Commit message
-                <input
-                  value={importMessage}
-                  onChange={(e) => setImportMessage(e.target.value)}
-                  placeholder="Unpack archive"
-                  disabled={busy}
-                />
-              </label>
-              <div className="modal-actions btn-row">
-                <button
-                  type="button"
-                  className="btn ghost"
-                  onClick={close}
-                  disabled={busy}
-                >
-                  <ActionX size={14} aria-hidden="true" className="button-label-icon" />Cancel
-                </button>
-                <button className="btn" type="submit" disabled={busy}>
-                  <ActionUpload size={14} aria-hidden="true" className="button-label-icon" />{busy ? 'Unpacking…' : 'Upload & unpack'}
-                </button>
-              </div>
-            </form>
-          )}
+        <Modal title="Import zip archive" onClose={close} wide>
+          <p className="muted small">
+            URL import is disabled until allowlist and provenance controls
+            exist. Unpack a zip onto this branch instead.
+          </p>
+          <form className="form" onSubmit={onImportZip}>
+            <label>
+              Destination directory
+              <input
+                value={zipDir}
+                onChange={(e) => setZipDir(e.target.value)}
+                placeholder="empty = branch root"
+                disabled={busy}
+              />
+            </label>
+            <label>
+              Zip file
+              <input
+                name="file"
+                type="file"
+                accept=".zip,application/zip"
+                required
+                disabled={busy}
+              />
+            </label>
+            <label>
+              Commit message
+              <input
+                value={importMessage}
+                onChange={(e) => setImportMessage(e.target.value)}
+                placeholder="Unpack archive"
+                disabled={busy}
+              />
+            </label>
+            <div className="modal-actions btn-row">
+              <button
+                type="button"
+                className="btn ghost"
+                onClick={close}
+                disabled={busy}
+              >
+                <ActionX size={14} aria-hidden="true" className="button-label-icon" />Cancel
+              </button>
+              <button className="btn" type="submit" disabled={busy}>
+                <ActionUpload size={14} aria-hidden="true" className="button-label-icon" />{busy ? 'Unpacking…' : 'Upload & unpack'}
+              </button>
+            </div>
+          </form>
           {error && <p className="error">{error}</p>}
         </Modal>
       )}

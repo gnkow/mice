@@ -41,6 +41,7 @@ import {
   noChangeResponse,
   rejectUnclassifiedWrite,
   rejectUnsupportedOperation,
+  rejectUrlImportDisabled,
 } from './proxyReject.js'
 import { resolveMutationControls } from './proxyMutationControls.js'
 import { getUpstreamFetch, loadMergeAuthors, setUpstreamFetch } from './proxyUpstream.js'
@@ -78,6 +79,13 @@ export async function proxyToOxen(
   // Unknown mutating routes are refused — never audited as a catch-all "other" operation.
   if (mutatingEarly && !classifiedEarly.recognized) {
     return rejectUnsupportedOperation(user, via, method, pathname, {
+      namespace: classifiedEarly.namespace,
+      repo: classifiedEarly.repo,
+    })
+  }
+  // URL import stays disabled for every role until SSRF controls exist (06 / #161).
+  if (mutatingEarly && classifiedEarly.action === 'import.url') {
+    return rejectUrlImportDisabled(user, via, method, pathname, {
       namespace: classifiedEarly.namespace,
       repo: classifiedEarly.repo,
     })

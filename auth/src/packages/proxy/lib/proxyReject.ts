@@ -36,6 +36,39 @@ export async function rejectUnclassifiedWrite(
   )
 }
 
+/** URL import stays disabled until allowlist / redirect / caps / provenance exist (06 Q8–Q11). */
+export const URL_IMPORT_DISABLED =
+  'URL import is disabled until allowlist, redirect re-validation, caps and provenance controls exist'
+
+export async function rejectUrlImportDisabled(
+  user: SessionUser,
+  via: AuditVia,
+  method: string,
+  pathname: string,
+  scope: { namespace?: string; repo?: string } = {},
+): Promise<Response> {
+  await appendAudit({
+    actor: actorFromUser(user),
+    via,
+    method,
+    path: pathname,
+    status: 403,
+    action: 'request.rejected',
+    change: EMPTY_AUDIT_CHANGE,
+    ...(scope.namespace ? { namespace: scope.namespace } : {}),
+    ...(scope.repo ? { repo: scope.repo } : {}),
+    detail: { reason: 'url_import_disabled' },
+  })
+  return new Response(
+    JSON.stringify({
+      status: 'error',
+      status_message: 'forbidden',
+      error: { detail: URL_IMPORT_DISABLED, code: 'url_import_disabled' },
+    }),
+    { status: 403, headers: { 'content-type': 'application/json' } },
+  )
+}
+
 /** Mutating path that is not a known Oxen operation — refuse; do not write an operation audit. */
 export async function rejectUnsupportedOperation(
   user: SessionUser,

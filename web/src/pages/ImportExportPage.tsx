@@ -6,7 +6,6 @@ import { useAsync } from '../hooks/useAsync'
 import {
   downloadVersionsTarball,
   exportZip,
-  importFromUrl,
   listBranches,
   triggerDownload,
   uploadZipArchive,
@@ -24,10 +23,6 @@ export function ImportExportPage() {
   const [tab, setTab] = useState<'export' | 'import'>('export')
   const [branch, setBranch] = useState(params.get('branch') || 'main')
   const [exportPath, setExportPath] = useState(params.get('path') || '')
-  const [importPath, setImportPath] = useState('')
-  const [downloadUrl, setDownloadUrl] = useState('')
-  const [filename, setFilename] = useState('')
-  const [auth, setAuth] = useState('')
   const [zipDir, setZipDir] = useState('')
   const [hashList, setHashList] = useState('')
   const [editMessage, setEditMessage] = useState(false)
@@ -70,27 +65,6 @@ export function ImportExportPage() {
         : `${repo}-${branch}.zip`
       triggerDownload(blob, name)
       setInfo(`Downloaded ${name}`)
-    })
-  }
-
-  function onImportUrl(e: FormEvent) {
-    e.preventDefault()
-    void run(async () => {
-      const dest = importPath.trim()
-      if (!dest) throw new Error('Destination path is required')
-      const res = await importFromUrl(
-        namespace,
-        repo,
-        branch,
-        dest,
-        downloadUrl.trim(),
-        commitMsg('Import from URL'),
-        {
-          filename: filename.trim() || undefined,
-          auth: auth.trim() || undefined,
-        },
-      )
-      setInfo(`Imported → commit ${res.commit.id.slice(0, 8)}`)
     })
   }
 
@@ -158,8 +132,8 @@ export function ImportExportPage() {
           />
           <h1>Import / Export</h1>
           <p className="lede">
-            Export a zip, import by URL or zip archive. Everyday single-file
-            upload stays on Files.
+            Export a zip or import a zip archive. Everyday single-file upload
+            stays on Files.
           </p>
         </div>
         <div className="btn-row">
@@ -256,55 +230,6 @@ export function ImportExportPage() {
 
       {tab === 'import' && (
         <>
-          <section className="panel">
-            <h2 className="section-label">Import from URL</h2>
-            <form className="form" onSubmit={onImportUrl}>
-              <label>
-                Download URL
-                <input
-                  value={downloadUrl}
-                  onChange={(e) => setDownloadUrl(e.target.value)}
-                  placeholder="https://…"
-                  required
-                />
-              </label>
-              <label>
-                Destination path
-                <input
-                  value={importPath}
-                  onChange={(e) => setImportPath(e.target.value)}
-                  placeholder="imports/file.csv"
-                  required
-                />
-              </label>
-              <details>
-                <summary className="muted small" style={{ cursor: 'pointer' }}>
-                  Optional filename / auth
-                </summary>
-                <label>
-                  Filename override
-                  <input
-                    value={filename}
-                    onChange={(e) => setFilename(e.target.value)}
-                    placeholder="Optional"
-                  />
-                </label>
-                <label>
-                  Auth header
-                  <input
-                    value={auth}
-                    onChange={(e) => setAuth(e.target.value)}
-                    placeholder="Bearer … (optional)"
-                  />
-                </label>
-              </details>
-              {messageField}
-              <button className="btn" type="submit" disabled={busy}>
-                <ActionImport size={14} aria-hidden="true" className="button-label-icon" />Import URL
-              </button>
-            </form>
-          </section>
-
           <section className="panel">
             <h2 className="section-label">Upload zip archive</h2>
             <form className="form" onSubmit={onZipUpload}>

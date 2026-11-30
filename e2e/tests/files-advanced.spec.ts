@@ -231,18 +231,18 @@ test.describe('files advanced (F-05–F-15)', () => {
     await expect(page.locator('main .flash-success')).toContainText(/tarball/i)
   })
 
-  test('F-09: import from URL surfaces server response', async ({
+  test('F-09: URL import controls are gone (disabled)', async ({
     page,
     seededRepo,
   }) => {
     await page.goto(repoPath(seededRepo, '/import'))
     await page.getByRole('tab', { name: 'Import' }).click()
-    const section = page.locator('section', { hasText: 'Import from URL' })
-    await section.getByLabel('Download URL').fill('https://example.invalid/file.txt')
-    await section.getByLabel('Destination path').fill('imports/remote.txt')
-    await section.getByRole('button', { name: 'Import URL' }).click()
-    // Live server blocks / fails fetch — UI must show the error (wiring check).
-    await expect(page.locator('main .flash-error')).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByRole('heading', { name: 'Import from URL' })).toHaveCount(0)
+    await expect(page.getByLabel('Download URL')).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Import URL' })).toHaveCount(0)
+    await expect(
+      page.getByRole('heading', { name: 'Upload zip archive' }),
+    ).toBeVisible()
   })
 
   test('F-10: upload & unpack zip archive', async ({ page, seededRepo }) => {
