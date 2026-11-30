@@ -44,6 +44,7 @@ import {
   lastBranch,
   resolveDefaultBranch,
 } from '../lib/lastBranch'
+import { fetchValidatedBranches } from '../lib/validatedBranches'
 import { fetchLineage, rebuildLineage } from '../lib/lineage'
 import { formatBytes } from '../lib/oxen/client'
 import { looksLikeCommitId, parentPath } from '../lib/oxen/paths'
@@ -139,7 +140,15 @@ export function BlobPage() {
     repo,
   )
   const writeBranch = onCommitRef ? defaultBranch : branch
-  const onValidatedBranch = !onCommitRef && writeBranch === defaultBranch
+  const validatedState = useAsync(
+    (signal) => fetchValidatedBranches(namespace, repo, signal),
+    [namespace, repo],
+  )
+  const validatedSet =
+    validatedState.kind === 'ok'
+      ? validatedState.data.validatedBranches
+      : [defaultBranch]
+  const onValidatedBranch = !onCommitRef && validatedSet.includes(writeBranch)
   const repoPerms = useAsync(
     (signal) => fetchRepoPermissions(namespace, repo, signal),
     [namespace, repo],

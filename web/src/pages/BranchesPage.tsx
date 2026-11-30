@@ -1,5 +1,13 @@
 import { GitBranch as ActionGitBranch, X as ActionX } from 'lucide-react'
-import { ArrowLeftRight, FolderOpen, History, Tags, Wrench } from 'lucide-react'
+import {
+  ArrowLeftRight,
+  FolderOpen,
+  History,
+  ShieldCheck as ActionShieldCheck,
+  ShieldOff as ActionShieldOff,
+  Tags,
+  Wrench,
+} from 'lucide-react'
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { BranchesSubNav } from '../components/BranchesSubNav'
@@ -40,6 +48,7 @@ import { FavoriteStar } from '../components/FavoriteStar'
 import {
   fetchValidatedBranches,
   markBranchValidated,
+  unmarkBranchValidated,
 } from '../lib/validatedBranches'
 
 type SourceType = 'branch' | 'commit'
@@ -115,6 +124,10 @@ export function BranchesPage() {
   const [markValidated, setMarkValidated] = useState(false)
   const [unsetRows, setUnsetRows] = useState<DispositionCommitRow[]>([])
   const [disposition, setDisposition] = useState<DispositionMap>({})
+  const [markTarget, setMarkTarget] = useState<string | null>(null)
+  const [markUnsetRows, setMarkUnsetRows] = useState<DispositionCommitRow[]>([])
+  const [markDisposition, setMarkDisposition] = useState<DispositionMap>({})
+  const [markLoadingUnset, setMarkLoadingUnset] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [copied, setCopied] = useState<string | null>(null)
@@ -230,7 +243,17 @@ export function BranchesPage() {
   const nameTaken = branchNames.includes(newName.trim())
   const sourceBranch = fromName.trim() || defaultBranch
   const commitOk = sourceType !== 'commit' || fromCommit.length > 0
-  const canCreate = nameValid && !nameTaken && commitOk && !!sourceBranch && !busy
+  const markBlockedByApprover =
+    markValidated && canMarkValidated && unsetRows.length > 0 && !isApprover
+  const markExistingBlockedByApprover =
+    !!markTarget && markUnsetRows.length > 0 && !isApprover
+  const canCreate =
+    nameValid &&
+    !nameTaken &&
+    commitOk &&
+    !!sourceBranch &&
+    !busy &&
+    !markBlockedByApprover
 
   function createErrorMessage(err: unknown, source: string): string {
     if (err instanceof OxenApiError) {
@@ -238,9 +261,18 @@ export function BranchesPage() {
       if (/resource_not_found/i.test(raw)) {
         return `Source branch “${source}” was not found.`
       }
+      if (/validated branch is write-protected/i.test(raw)) {
+        return `“${source}” is validated — tip writes are refused. Open a merge request and have an Approver sign it.`
+      }
       return raw || 'Action failed'
     }
-    if (err instanceof Error) return err.message
+    if (err instanceof Error) {
+      const raw = err.message.trim()
+      if (/validated branch is write-protected/i.test(raw)) {
+        return `“${source}” is validated — tip writes are refused. Open a merge request and have an Approver sign it.`
+      }
+      return err.message
+    }
     return 'Action failed'
   }
 
@@ -266,6 +298,13 @@ export function BranchesPage() {
     setMarkValidated(false)
     setUnsetRows([])
     setDisposition({})
+  }
+
+  function resetMarkExisting() {
+    setMarkTarget(null)
+    setMarkUnsetRows([])
+    setMarkDisposition({})
+    setMarkLoadingUnset(false)
   }
 
   const tipRevisionForMark =
@@ -302,6 +341,35 @@ export function BranchesPage() {
     repo,
     tipRevisionForMark,
   ])
+
+  useEffect(() => {
+    const branch = markTarget?.trim()
+    if (!branch || !canMarkValidated) {
+      setMarkUnsetRows([])
+      setMarkDisposition({})
+      setMarkLoadingUnset(false)
+      return
+    }
+    let cancelled = false
+    setMarkLoadingUnset(true)
+    void listUnsetTipCommits(namespace, repo, branch)
+      .then((rows) => {
+        if (cancelled) return
+        setMarkUnsetRows(rows)
+        setMarkDisposition(defaultDispositionMap(rows.map((r) => r.id)))
+      })
+      .catch(() => {
+        if (cancelled) return
+        setMarkUnsetRows([])
+        setMarkDisposition({})
+      })
+      .finally(() => {
+        if (!cancelled) setMarkLoadingUnset(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [markTarget, canMarkValidated, namespace, repo])
 
   function onCreate(e: FormEvent) {
     e.preventDefault()
@@ -347,6 +415,36 @@ export function BranchesPage() {
     })
   }
 
+  function onUnmark(name: string) {
+    if (!canMarkValidated) return
+    const validatedNames =
+      validated.kind === 'ok' ? validated.data.validatedBranches : []
+    const last = validatedNames.length === 1 && validatedNames[0] === name
+    const detail = last
+      ? `“${name}” is the only validated branch. After this, tip writes are allowed on every branch until another is marked. Continue?`
+      : `Unmark “${name}”? Direct tip writes will be allowed again on that branch.`
+    if (!window.confirm(detail)) return
+    void run(async () => {
+      await unmarkBranchValidated(namespace, repo, name)
+      validated.reload()
+    }, name)
+  }
+
+  function onMarkExisting(e: FormEvent) {
+    e.preventDefault()
+    const branch = markTarget?.trim()
+    if (!branch || markExistingBlockedByApprover || markLoadingUnset) return
+    const map =
+      Object.keys(markDisposition).length > 0
+        ? coerceDispositionForSigner(markDisposition, markUnsetRows, signer)
+        : undefined
+    void run(async () => {
+      await markBranchValidated(namespace, repo, branch, { disposition: map })
+      validated.reload()
+      resetMarkExisting()
+    }, branch)
+  }
+
   async function copyName(name: string) {
     try {
       await navigator.clipboard.writeText(name)
@@ -371,6 +469,16 @@ export function BranchesPage() {
           <p className="lede">
             Maintain multiple versions of your data, without stepping on each
             other&apos;s toes.
+            {canMarkValidated ? (
+              <>
+                {' '}
+                Mark or unmark validated tips here, or in{' '}
+                <Link to={`${basePath}/settings#repo-validated-branches`}>
+                  repository settings
+                </Link>
+                .
+              </>
+            ) : null}
           </p>
         </div>
         {canWrite ? (
@@ -565,6 +673,32 @@ export function BranchesPage() {
                                 <Wrench size={14} aria-hidden />
                               </Link>
                             ) : null}
+                            {canMarkValidated && isValidated ? (
+                              <button
+                                type="button"
+                                className="icon-round"
+                                disabled={busy || !!markTarget}
+                                title={`Unmark validated branch ${b.name}`}
+                                aria-label={`Unmark validated branch ${b.name}`}
+                                data-testid={`branch-unmark-${b.name}`}
+                                onClick={() => onUnmark(b.name)}
+                              >
+                                <ActionShieldOff size={14} aria-hidden />
+                              </button>
+                            ) : null}
+                            {canMarkValidated && !isValidated ? (
+                              <button
+                                type="button"
+                                className="icon-round"
+                                disabled={busy || !!markTarget}
+                                title={`Mark ${b.name} validated`}
+                                aria-label={`Mark ${b.name} validated`}
+                                data-testid={`branch-mark-${b.name}`}
+                                onClick={() => setMarkTarget(b.name)}
+                              >
+                                <ActionShieldCheck size={14} aria-hidden />
+                              </button>
+                            ) : null}
                             {canWrite && !isDefault ? (
                               <button
                                 type="button"
@@ -588,6 +722,72 @@ export function BranchesPage() {
           </div>
         )}
       </StateBlock>
+
+      {markTarget ? (
+        <Modal
+          title={`Mark “${markTarget}” validated`}
+          onClose={() => {
+            if (!busy) resetMarkExisting()
+          }}
+        >
+          <form className="form" onSubmit={onMarkExisting} data-testid="branch-mark-form">
+            <p className="muted small">
+              Tip writes will be refused; content arrives only via signed merge.
+              Still-Unset tip commits need a disposition map (ADR 0009).
+              {markExistingBlockedByApprover
+                ? ' Marking this tip also requires Approver.'
+                : null}
+            </p>
+            {markLoadingUnset ? (
+              <p className="muted small" role="status">
+                Checking Unset tip commits…
+              </p>
+            ) : null}
+            {!markLoadingUnset && markUnsetRows.length > 0 ? (
+              <DispositionTable
+                rows={markUnsetRows}
+                value={markDisposition}
+                onChange={setMarkDisposition}
+                signer={signer}
+                disabled={busy || markExistingBlockedByApprover}
+                heading="Unset tip commits"
+                lead="Choose Valid or Invalid for each still-Unset tip commit. Defaults are Valid. You cannot set Valid on commits you authored."
+              />
+            ) : null}
+            <div className="btn-row modal-actions">
+              <button
+                type="button"
+                className="btn ghost"
+                disabled={busy}
+                onClick={() => resetMarkExisting()}
+              >
+                <ActionX size={14} aria-hidden="true" className="button-label-icon" />
+                Cancel
+              </button>
+              <button
+                className="btn primary"
+                type="submit"
+                disabled={
+                  busy || markLoadingUnset || markExistingBlockedByApprover
+                }
+                data-testid="branch-mark-submit"
+                title={
+                  markExistingBlockedByApprover
+                    ? 'Approver required to mark a tip with Unset commits'
+                    : undefined
+                }
+              >
+                <ActionShieldCheck
+                  size={14}
+                  aria-hidden="true"
+                  className="button-label-icon"
+                />
+                Mark validated
+              </button>
+            </div>
+          </form>
+        </Modal>
+      ) : null}
 
       {createOpen && (
         <Modal
@@ -674,13 +874,15 @@ export function BranchesPage() {
                   data-testid="create-branch-validated"
                 />
                 <span>
-                  Mark as validated
+                  Mark validated
                   <span className="muted small">
                     {' '}
                     — tip writes refused; Unset tip commits signed via disposition map
-                    {!isApprover
-                      ? '; Approver required when the tip has Unset history'
-                      : ''}
+                    {markBlockedByApprover
+                      ? '; Approver required for this tip’s Unset history'
+                      : !isApprover
+                        ? '; Approver required when the tip has Unset history'
+                        : ''}
                   </span>
                 </span>
               </label>
@@ -691,8 +893,9 @@ export function BranchesPage() {
                 value={disposition}
                 onChange={setDisposition}
                 signer={signer}
-                disabled={busy}
+                disabled={busy || markBlockedByApprover}
                 heading="Unset tip commits"
+                lead="Choose Valid or Invalid for each still-Unset tip commit. Defaults are Valid. You cannot set Valid on commits you authored."
               />
             ) : null}
             <div className="btn-row modal-actions">

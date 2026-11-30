@@ -495,7 +495,7 @@ export function TreePage() {
         {canManageFiles
           ? 'Use Manage Files to upload or import.'
           : onValidatedBranch
-            ? 'Validated branch is write-protected; change files on another branch and open a request.'
+            ? 'This tip is validated — change files on another branch and open a merge request for an Approver to sign.'
             : 'You need write access to change files here.'}
       </p>
     </div>

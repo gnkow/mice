@@ -1,7 +1,8 @@
-import { ShieldCheck as ActionShieldCheck, Trash2 as ActionTrash2 } from 'lucide-react'
+import { ShieldCheck as ActionShieldCheck, ShieldOff as ActionShieldOff } from 'lucide-react'
 import { useEffect, useId, useMemo, useState, type FormEvent } from 'react'
 import { DispositionTable } from './DispositionTable'
 import { SuggestField } from './SuggestField'
+import { UserRef } from './UserRef'
 import { useAsync } from '../hooks/useAsync'
 import { fetchAuthMe } from '../lib/auth'
 import { isCeremonyCancelled } from '../lib/ceremonyCancelled'
@@ -13,24 +14,33 @@ import {
   type DispositionMap,
 } from '../lib/disposition'
 import { listBranches } from '../lib/oxen/api'
+import { formatRelativeTime } from '../lib/time'
 import {
   fetchValidatedBranches,
   markBranchValidated,
   unmarkBranchValidated,
+  type ValidatedBranchRow,
 } from '../lib/validatedBranches'
 
 type Props = {
   namespace: string
   repo: string
-  /** Namespace Owner or repo maintain/admin may mark/invalidate; others read-only. */
+  /** Namespace Owner or repo maintain/admin may mark/unmark; others read-only. */
   canManage?: boolean
   /** Approver is also required when marking a tip that still has Unset commits. */
   isApprover?: boolean
 }
 
+function rowFor(
+  rows: ValidatedBranchRow[],
+  branch: string,
+): ValidatedBranchRow | undefined {
+  return rows.find((r) => r.branch === branch)
+}
+
 /**
- * Repository settings: validated-branch registry.
- * Direct tip writes are refused on validated branches; content arrives via signed merge.
+ * Repository settings: validated-branch registry (#116 mark / #119 unmark).
+ * Tip writes are refused on validated branches; content arrives via signed merge.
  * Marking requires an explicit disposition map for still-Unset tip commits (ADR 0009).
  * Zero validated branches is allowed after signed unmark or bare create (`branches: []`).
  */
@@ -62,6 +72,7 @@ export function ValidatedBranchesSection({
   const [loadingUnset, setLoadingUnset] = useState(false)
 
   const validated = state.kind === 'ok' ? state.data.validatedBranches : []
+  const registryRows = state.kind === 'ok' ? state.data.branches : []
   const defaultBranch = state.kind === 'ok' ? state.data.defaultBranch : 'main'
   const oxenNames =
     branchesState.kind === 'ok'
@@ -75,6 +86,8 @@ export function ValidatedBranchesSection({
     () => candidates.map((name) => ({ value: name, label: name })),
     [candidates],
   )
+  const needsDisposition = unsetRows.length > 0
+  const markBlockedByApprover = needsDisposition && canManage && !isApprover
 
   useEffect(() => {
     const branch = pick.trim()
@@ -124,7 +137,7 @@ export function ValidatedBranchesSection({
   function onMark(e: FormEvent) {
     e.preventDefault()
     const branch = pick.trim()
-    if (!branch) return
+    if (!branch || markBlockedByApprover) return
     const map =
       Object.keys(disposition).length > 0
         ? coerceDispositionForSigner(disposition, unsetRows, signer)
@@ -144,15 +157,15 @@ export function ValidatedBranchesSection({
       .catch(() => {})
   }
 
-  function onInvalidate(branch: string) {
+  function onUnmark(branch: string) {
     const last = validated.length === 1 && validated[0] === branch
     const detail = last
       ? `“${branch}” is the only validated branch. After this, tip writes are allowed on every branch until another is marked. Continue?`
-      : `Invalidate “${branch}”? Direct tip writes will be allowed again on that branch.`
+      : `Unmark “${branch}”? Direct tip writes will be allowed again on that branch.`
     if (!window.confirm(detail)) return
     void change(
       () => unmarkBranchValidated(namespace, repo, branch),
-      `Invalidated “${branch}”`,
+      `Unmarked “${branch}”`,
     ).catch(() => {})
   }
 
@@ -171,12 +184,13 @@ export function ValidatedBranchesSection({
           </h2>
           <p className="muted small">
             Tip writes are refused; content arrives only via signed merge. Marking signs a
-            disposition map for any still-Unset tip commits.
+            disposition map for any still-Unset tip commits (ADR 0009). Unmarking is a signed
+            action and does not change commit QC.
             {!canManage
-              ? ' Only a namespace Owner or repository manager can mark or invalidate validated branches.'
+              ? ' Only a namespace Owner or repository manager can mark or unmark.'
               : null}
-            {canManage && !isApprover
-              ? ' Marking a tip with Unset history also requires Approver.'
+            {markBlockedByApprover
+              ? ' Marking this tip also requires Approver (Unset history).'
               : null}
           </p>
         </div>
@@ -207,27 +221,60 @@ export function ValidatedBranchesSection({
 
       {validated.length > 0 ? (
         <ul className="ns-member-list" data-testid="validated-branches-list">
-          {validated.map((branch) => (
-            <li key={branch} className="ns-member-row" data-testid="validated-branch-row">
-              <div className="validated-branch-row-main">
-                <code>{branch}</code>
-                {branch === defaultBranch ? (
-                  <span className="pill default-branch">default</span>
+          {validated.map((branch) => {
+            const meta = rowFor(registryRows, branch)
+            return (
+              <li key={branch} className="ns-member-row" data-testid="validated-branch-row">
+                <div className="validated-branch-row-main">
+                  <div className="validated-branch-row-title">
+                    <code>{branch}</code>
+                    {branch === defaultBranch ? (
+                      <span className="pill default-branch">default</span>
+                    ) : null}
+                  </div>
+                  {meta?.markedAt ? (
+                    <p
+                      className="muted small validated-branch-meta"
+                      data-testid="validated-branch-meta"
+                    >
+                      Marked{' '}
+                      <time
+                        dateTime={meta.markedAt}
+                        title={new Date(meta.markedAt).toLocaleString()}
+                      >
+                        {formatRelativeTime(meta.markedAt)}
+                      </time>
+                      {meta.markedBy ? (
+                        <>
+                          {' '}
+                          by <UserRef author={meta.markedBy} interactive={false} />
+                        </>
+                      ) : null}
+                      {meta.changeControlId ? (
+                        <>
+                          {' '}
+                          · <span className="mono">{meta.changeControlId}</span>
+                        </>
+                      ) : null}
+                    </p>
+                  ) : null}
+                </div>
+                {canManage ? (
+                  <button
+                    type="button"
+                    className="btn ghost small"
+                    disabled={busy}
+                    aria-label={`Unmark validated branch ${branch}`}
+                    data-testid={`validated-branch-unmark-${branch}`}
+                    onClick={() => onUnmark(branch)}
+                  >
+                    <ActionShieldOff size={14} aria-hidden="true" className="button-label-icon" />
+                    Unmark
+                  </button>
                 ) : null}
-              </div>
-              {canManage ? (
-                <button
-                  type="button"
-                  className="btn ghost small"
-                  disabled={busy}
-                  onClick={() => onInvalidate(branch)}
-                >
-                  <ActionTrash2 size={14} aria-hidden="true" className="button-label-icon" />
-                  Invalidate
-                </button>
-              ) : null}
-            </li>
-          ))}
+              </li>
+            )
+          })}
         </ul>
       ) : null}
 
@@ -251,10 +298,17 @@ export function ValidatedBranchesSection({
           <button
             className="btn ghost"
             type="submit"
-            disabled={busy || !pick.trim() || loadingUnset}
+            disabled={
+              busy || !pick.trim() || loadingUnset || markBlockedByApprover
+            }
             data-testid="validated-branch-mark"
+            title={
+              markBlockedByApprover
+                ? 'Approver required to mark a tip with Unset commits'
+                : undefined
+            }
           >
-            Validated
+            Mark validated
           </button>
         </form>
       ) : null}
@@ -271,8 +325,9 @@ export function ValidatedBranchesSection({
           value={disposition}
           onChange={setDisposition}
           signer={signer}
-          disabled={busy}
+          disabled={busy || markBlockedByApprover}
           heading="Unset tip commits"
+          lead="Choose Valid or Invalid for each still-Unset tip commit. Defaults are Valid. You cannot set Valid on commits you authored."
         />
       ) : null}
 
