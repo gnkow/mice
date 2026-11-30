@@ -1,5 +1,9 @@
 import { authzActionForPath, minRoleForAction } from '../../../authz/path.js'
 import type { RepoRole } from '../../../authz/types.js'
+import {
+  classifyCommitsTransfer,
+  classifyVersionsTransfer,
+} from '../../../authz/lib/oxenTransferPath.js'
 
 /** How authorization must treat a request; `other` is default-deny. */
 export type RouteKind =
@@ -60,26 +64,19 @@ export function classifyPath(method: string, pathname: string): PathClassificati
     const rest = parts.slice(4)
     const scoped = { namespace, repo }
 
-    if (rest[0] === 'commits') {
-      if (rest.length === 3 && rest[2] === 'complete' && m === 'POST') {
+    {
+      const transfer = classifyCommitsTransfer(m, rest)
+      if (transfer === 'unclassified') {
+        return { action: 'unclassified', ...scoped, recognized: false }
+      }
+      if (transfer) {
         return {
-          action: 'commit.publish',
+          action: transfer.action,
           ...scoped,
           recognized: true,
-          detail: { commit_id: safeDecode(rest[1]!) },
+          ...(transfer.detail ? { detail: transfer.detail } : {}),
         }
       }
-      // Oxen push transport (chunk upload before complete).
-      if (m === 'POST' && (rest[1] === 'upload' || rest.length >= 2)) {
-        return {
-          action: 'commit.upload',
-          ...scoped,
-          recognized: true,
-          detail: rest[1] && rest[1] !== 'upload' ? { commit_id: safeDecode(rest[1]) } : undefined,
-        }
-      }
-      if (isRead) return { action: 'repo.read', ...scoped, recognized: true }
-      return { action: 'unclassified', ...scoped, recognized: false }
     }
 
     if (rest[0] === 'file') {
@@ -162,12 +159,19 @@ export function classifyPath(method: string, pathname: string): PathClassificati
       return { action: 'unclassified', ...scoped, recognized: false }
     }
 
-    if (rest[0] === 'versions') {
-      if (m === 'QUERY') return { action: 'versions.query', ...scoped, recognized: true }
-      // Push transport over the versions API (authz remaps to `push`).
-      if (m === 'POST' || m === 'PUT') return { action: 'commit.upload', ...scoped, recognized: true }
-      if (isRead) return { action: 'repo.read', ...scoped, recognized: true }
-      return { action: 'unclassified', ...scoped, recognized: false }
+    {
+      const transfer = classifyVersionsTransfer(m, rest)
+      if (transfer === 'unclassified') {
+        return { action: 'unclassified', ...scoped, recognized: false }
+      }
+      if (transfer) {
+        return {
+          action: transfer.action,
+          ...scoped,
+          recognized: true,
+          ...(transfer.detail ? { detail: transfer.detail } : {}),
+        }
+      }
     }
 
     // URL import (not zip `/import/upload/…`): recognized so the proxy can refuse with a

@@ -1,9 +1,11 @@
-import { test, expect, repoPath } from '../fixtures'
-import { createWorkspace } from '../helpers/oxenApi'
+import { test, expect, repoPath, fileNameLink } from '../fixtures'
+import { createBranch, createWorkspace } from '../helpers/oxenApi'
+import { mintSession } from '../helpers/session'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import fs from 'node:fs'
 import os from 'node:os'
+import type { Page } from '@playwright/test'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const fixtures = path.join(__dirname, '../fixtures')
@@ -20,11 +22,33 @@ function makeChunkyTemp(): string {
   return file
 }
 
+/** Large uploads merge via workspace tip-change — complete the reason/sign dialog when it opens. */
+async function completeUploadCeremonyIfShown(page: Page): Promise<void> {
+  const reasonDialog = page.getByRole('dialog', {
+    name: /Reason and signature required|Signature Required/i,
+  })
+  const appeared = await reasonDialog
+    .waitFor({ state: 'visible', timeout: 15_000 })
+    .then(() => true)
+    .catch(() => false)
+  if (!appeared) return
+  await reasonDialog
+    .getByLabel('Reason')
+    .fill('E2E large upload commit onto non-validated branch')
+  await reasonDialog.getByRole('button', { name: /^Sign$/i }).click()
+  const signDialog = page.getByRole('dialog', { name: /Electronic signature/i })
+  await expect(signDialog).toBeVisible({ timeout: 20_000 })
+  await signDialog.getByRole('button', { name: /^Sign$/i }).click()
+}
+
 async function openUploadModal(
-  page: import('@playwright/test').Page,
+  page: Page,
   seededRepo: { namespace: string; repo: string },
+  branch = 'main',
 ) {
-  await page.goto(repoPath(seededRepo, '/tree/main?manage=upload'))
+  await page.goto(
+    repoPath(seededRepo, `/tree/${encodeURIComponent(branch)}?manage=upload`),
+  )
   const dialog = page.getByRole('dialog')
   await expect(dialog.getByRole('heading', { name: 'Upload' })).toBeVisible({
     timeout: 30_000,
@@ -52,17 +76,28 @@ test.describe('upload (unified size-aware flow)', () => {
     page,
     seededRepo,
   }) => {
+    // Tip-changing merge cannot target validated main — use a working branch.
+    await createBranch(seededRepo.namespace, seededRepo.repo, 'upload-wip', 'main')
+    await mintSession(page, { mfa: true })
     const chunky = makeChunkyTemp()
+    const chunkyName = path.basename(chunky)
     try {
-      const dialog = await openUploadModal(page, seededRepo)
+      const dialog = await openUploadModal(page, seededRepo, 'upload-wip')
       await dialog.locator('input[name="file"]').setInputFiles(chunky)
       await dialog.getByLabel('Destination directory').fill('bulk')
+      await dialog
+        .getByLabel('Commit message')
+        .fill('E2E large chunked upload onto upload-wip branch')
       await dialog.getByRole('button', { name: 'Upload' }).click()
+      await completeUploadCeremonyIfShown(page)
 
       const ok = page.locator('.manage-files-toast.flash-success, .flash-success').first()
       await expect(ok).toContainText(/Uploaded 1 file/, { timeout: 120_000 })
       await expect(ok).toContainText(/chunked/)
       await expect(ok).toContainText(/chunks/)
+
+      await page.goto(repoPath(seededRepo, '/tree/upload-wip/bulk'))
+      await expect(fileNameLink(page, chunkyName)).toBeVisible({ timeout: 30_000 })
     } finally {
       fs.unlinkSync(chunky)
     }

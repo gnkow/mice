@@ -1,4 +1,5 @@
 import type { RepoRole } from './authzTypes.js'
+import { authzActionForTransfer } from './oxenTransferPath.js'
 
 /**
  * Minimum repo role per classified mutating action; the enforced source of truth.
@@ -26,12 +27,7 @@ export const ACTION_MIN_ROLE: Record<string, RepoRole> = {
  * `commit.upload` / `commit.publish`; authz still treats the transport as `push`.
  */
 export function authzActionForPath(method: string, pathname: string, action: string): string {
-  const m = method.toUpperCase()
-  const rest = pathname.replace(/\/+$/, '').match(/^\/api\/repos\/[^/]+\/[^/]+\/(commits|versions)(\/.*)?$/)
-  if (!rest) return action
-  if (rest[1] === 'versions' && m === 'QUERY' && !rest[2]) return 'versions.query'
-  if (m === 'GET' || m === 'HEAD') return action
-  return 'push'
+  return authzActionForTransfer(method, pathname, action)
 }
 
 /** Actions sharing a prefix (all `workspace.*`) map to one role. */

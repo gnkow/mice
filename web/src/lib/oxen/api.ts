@@ -1225,7 +1225,7 @@ const LARGE_CHUNK = 4 * 1024 * 1024
 export const UPLOAD_LARGE_THRESHOLD = LARGE_CHUNK
 
 export type LargeUploadProgress = {
-  phase: 'hash' | 'create' | 'chunks' | 'complete'
+  phase: 'hash' | 'create' | 'chunks' | 'complete' | 'commit'
   bytesSent: number
   totalBytes: number
   chunksDone: number
@@ -1266,6 +1266,8 @@ export function createFolder(
 
 /**
  * Chunked large-file upload (XXH3-128 version id), optionally staged into a workspace.
+ * Without `workspaceId`, oxen only stores the blob — it does not appear on any branch.
+ * Prefer {@link uploadLargeFileToBranch} for Manage Files / tree uploads.
  * @see https://docs.oxen.ai/http-api/large-file-upload
  */
 export async function uploadLargeFile(
@@ -1371,6 +1373,70 @@ export async function uploadLargeFile(
   )
 
   return { versionId, numChunks: chunksDone }
+}
+
+/**
+ * Chunked upload that lands on a branch tip: stage into an ephemeral workspace, then merge.
+ * Oxen's version `complete` only stores the blob unless a workspace is provided.
+ */
+export async function uploadLargeFileToBranch(
+  namespace: string,
+  repo: string,
+  branch: string,
+  file: File,
+  opts: {
+    dstDir?: string
+    message?: string
+    onProgress?: (p: LargeUploadProgress) => void
+    signal?: AbortSignal
+    /** When set, reuse this workspace (caller owns create/merge/delete). */
+    workspaceId?: string
+  } = {},
+): Promise<{ versionId: string; numChunks: number }> {
+  const { dstDir, message, onProgress, signal, workspaceId: existingWs } = opts
+  const ownsWorkspace = !existingWs
+  let workspaceId = existingWs
+  if (!workspaceId) {
+    const created = await createWorkspace(
+      namespace,
+      repo,
+      branch,
+      `mice-upload-${Date.now().toString(36)}`,
+      signal,
+    )
+    workspaceId = created.workspace.id
+  }
+
+  try {
+    const result = await uploadLargeFile(namespace, repo, file, {
+      dstDir,
+      workspaceId,
+      onProgress,
+      signal,
+    })
+    if (ownsWorkspace) {
+      onProgress?.({
+        phase: 'commit',
+        bytesSent: file.size,
+        totalBytes: file.size,
+        chunksDone: result.numChunks,
+        chunksTotal: result.numChunks,
+      })
+      await mergeWorkspace(
+        namespace,
+        repo,
+        workspaceId,
+        branch,
+        message?.trim() || `Add ${file.name}`,
+        signal,
+      )
+    }
+    return result
+  } finally {
+    if (ownsWorkspace && workspaceId) {
+      await deleteWorkspace(namespace, repo, workspaceId, signal).catch(() => undefined)
+    }
+  }
 }
 
 export function createDataFrameCompare(

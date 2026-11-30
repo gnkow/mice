@@ -3,10 +3,13 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import {
   createFolder,
+  createWorkspace,
+  deleteWorkspace,
   exportZip,
+  mergeWorkspace,
   triggerDownload,
   uploadFile,
-  uploadLargeFile,
+  uploadLargeFileToBranch,
   UPLOAD_LARGE_THRESHOLD,
   uploadZipArchive,
   type LargeUploadProgress,
@@ -129,30 +132,73 @@ export function ManageFilesMenu({
     const destRoot = dstDir.trim() || path
     void run(async () => {
       const results: string[] = []
-      for (const file of files) {
+      const small = files.filter((f) => f.size < UPLOAD_LARGE_THRESHOLD)
+      const large = files.filter((f) => f.size >= UPLOAD_LARGE_THRESHOLD)
+
+      for (const file of small) {
         setCurrentFile(file.name)
-        if (file.size >= UPLOAD_LARGE_THRESHOLD) {
-          const result = await uploadLargeFile(namespace, repo, file, {
-            dstDir: destRoot,
-            onProgress: setProgress,
+        setProgress(null)
+        const dest = joinPath(destRoot, file.name)
+        await uploadFile(
+          namespace,
+          repo,
+          branch,
+          dest,
+          file,
+          uploadMessage.trim() || `Add ${file.name}`,
+        )
+        results.push(`${file.name} (${formatBytes(file.size)})`)
+      }
+
+      if (large.length > 0) {
+        // Oxen version complete only stores the blob unless staged into a workspace;
+        // one ephemeral workspace + one merge lands every large file on the branch.
+        const created = await createWorkspace(
+          namespace,
+          repo,
+          branch,
+          `mice-upload-${Date.now().toString(36)}`,
+        )
+        const workspaceId = created.workspace.id
+        try {
+          for (const file of large) {
+            setCurrentFile(file.name)
+            const result = await uploadLargeFileToBranch(
+              namespace,
+              repo,
+              branch,
+              file,
+              {
+                dstDir: destRoot,
+                workspaceId,
+                onProgress: setProgress,
+              },
+            )
+            results.push(
+              `${file.name} (chunked, ${formatBytes(file.size)}, ${result.numChunks} chunks)`,
+            )
+          }
+          setProgress({
+            phase: 'commit',
+            bytesSent: large.reduce((n, f) => n + f.size, 0),
+            totalBytes: large.reduce((n, f) => n + f.size, 0),
+            chunksDone: 0,
+            chunksTotal: 0,
           })
-          results.push(
-            `${file.name} (chunked, ${formatBytes(file.size)}, ${result.numChunks} chunks) → ${result.versionId.slice(0, 12)}…`,
-          )
-        } else {
-          setProgress(null)
-          const dest = joinPath(destRoot, file.name)
-          await uploadFile(
+          const names = large.map((f) => f.name).join(', ')
+          await mergeWorkspace(
             namespace,
             repo,
+            workspaceId,
             branch,
-            dest,
-            file,
-            uploadMessage.trim() || `Add ${file.name}`,
+            uploadMessage.trim() ||
+              (large.length === 1 ? `Add ${large[0].name}` : `Add ${names}`),
           )
-          results.push(`${file.name} (${formatBytes(file.size)})`)
+        } finally {
+          await deleteWorkspace(namespace, repo, workspaceId).catch(() => undefined)
         }
       }
+
       setCurrentFile(null)
       setProgress(null)
       setInfo(`Uploaded ${results.length} file(s):\n${results.join('\n')}`)
@@ -240,8 +286,8 @@ export function ManageFilesMenu({
         <Modal title="Upload" onClose={close} wide>
           <p className="muted small">
             Files under {formatBytes(UPLOAD_LARGE_THRESHOLD)} use a direct
-            commit upload; larger files use the chunked upload API
-            automatically.
+            commit upload; larger files are chunked, staged, then committed to
+            this branch.
           </p>
           <form className="form" onSubmit={onUpload}>
             <label>
