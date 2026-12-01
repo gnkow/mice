@@ -1,0 +1,102 @@
+/**
+ * Deep module: Intent at create / Outcome at complete for chunked uploads (#167).
+ *
+ * Chunk PUTs are not independent audited mutations — they ride under the upload id
+ * recorded on the create Intent. Callers inject a store so tests stay in-memory and
+ * production can durable-ize later (#171 abandon TTL).
+ */
+
+export type UploadIntentStore = {
+  remember(key: string, intentId: string): void | Promise<void>
+  /** Remove and return the open Intent for this upload (complete / abandon). */
+  take(key: string): string | null | Promise<string | null>
+}
+
+/** In-process adapter — fine for single-BFF tests; replace for multi-instance. */
+export function createMemoryUploadIntentStore(): UploadIntentStore {
+  const map = new Map<string, string>()
+  return {
+    remember(key, intentId) {
+      map.set(key, intentId)
+    },
+    take(key) {
+      const id = map.get(key) ?? null
+      if (id) map.delete(key)
+      return id
+    },
+  }
+}
+
+let activeStore: UploadIntentStore = createMemoryUploadIntentStore()
+
+/** Swap the process-wide store (tests / future Postgres adapter). */
+export function useUploadIntentStore(store: UploadIntentStore): void {
+  activeStore = store
+}
+
+export function uploadIntentStore(): UploadIntentStore {
+  return activeStore
+}
+
+export function uploadAuditKey(namespace: string, repo: string, uploadId: string): string {
+  return `${namespace}/${repo}/${uploadId}`
+}
+
+export type TransferAuditPlan =
+  /** Non-transfer mutation: existing Intent→Outcome per request. */
+  | { mode: 'normal' }
+  /** Create: append Intent, remember under upload id; success leaves Intent open. */
+  | { mode: 'open_intent'; key: string }
+  /** Chunk: proxy with no Intent/Outcome. */
+  | { mode: 'skip' }
+  /** Complete: Outcome linked to the create Intent. */
+  | { mode: 'link_outcome'; intentId: string }
+  /**
+   * Complete with no remembered Intent (restart, other instance, pre-#167 create).
+   * Fall back to a single-request Intent→Outcome so evidence is not lost.
+   */
+  | { mode: 'normal' }
+
+/**
+ * Decide how the proxy should audit one transfer request.
+ * Pure aside from `store.take` on complete.
+ */
+export async function planTransferAudit(input: {
+  transferPhase?: 'create' | 'chunk' | 'complete' | 'versions.query' | 'read' | null
+  uploadId?: string
+  namespace?: string
+  repo?: string
+  store?: UploadIntentStore
+}): Promise<Exclude<TransferAuditPlan, never>> {
+  const phase = input.transferPhase
+  if (phase !== 'create' && phase !== 'chunk' && phase !== 'complete') {
+    return { mode: 'normal' }
+  }
+  if (phase === 'chunk') return { mode: 'skip' }
+
+  const uploadId = input.uploadId?.trim()
+  const ns = input.namespace?.trim()
+  const repo = input.repo?.trim()
+  if (!uploadId || !ns || !repo) {
+    // Create/complete without a stable upload id cannot span requests — per-request pair.
+    return { mode: 'normal' }
+  }
+
+  const store = input.store ?? activeStore
+  const key = uploadAuditKey(ns, repo, uploadId)
+
+  if (phase === 'create') return { mode: 'open_intent', key }
+
+  const intentId = await store.take(key)
+  if (!intentId) return { mode: 'normal' }
+  return { mode: 'link_outcome', intentId }
+}
+
+/** After a successful create Intent append. */
+export async function rememberUploadIntent(
+  key: string,
+  intentId: string,
+  store: UploadIntentStore = activeStore,
+): Promise<void> {
+  await store.remember(key, intentId)
+}

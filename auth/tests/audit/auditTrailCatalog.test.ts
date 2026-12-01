@@ -37,6 +37,10 @@ describe('auditTrailCatalog (#154)', () => {
     assert.ok(fromCatalog.includes('auth.login'))
     assert.ok(fromCatalog.includes('audit.browse'))
     assert.ok(!fromCatalog.includes('merge'))
+    assert.ok(
+      !fromCatalog.includes('commit.upload'),
+      'chunked upload create/complete stays visible (#167)',
+    )
     const known = new Set(knownAuditActions().map((a) => a.value))
     for (const a of fromCatalog) assert.ok(known.has(a), a)
   })

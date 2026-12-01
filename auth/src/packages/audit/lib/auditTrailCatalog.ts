@@ -193,8 +193,9 @@ const ENTRIES: readonly AuditTrailEntry[] = [
   e(
     'commit.upload',
     'always',
-    'hide',
-    'Push transport chunks; publish/complete stays visible',
+    'show',
+    // #167: Intent at create / Outcome at complete (chunks are silent) — must stay visible.
+    'Chunked upload create→complete evidence (chunks are not separate events)',
   ),
   e('request.rejected', 'always', 'hide', 'Malformed / policy refuse volume'),
   e('request.cross_site_rejected', 'always', 'hide', 'CSRF refuse volume'),

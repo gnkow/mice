@@ -8084,6 +8084,35 @@ p.ok {
   border-bottom: none;
 }
 
+.audit-pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  margin: 0.85rem 0 0.5rem;
+}
+
+.audit-pager .pagination {
+  margin: 0;
+}
+
+.audit-page-size {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.audit-page-size select {
+  font: inherit;
+  color: var(--fg);
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm, 6px);
+  padding: 0.3rem 0.5rem;
+  min-height: 2rem;
+}
+
 .audit-filters {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));

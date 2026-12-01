@@ -22,6 +22,11 @@ export type PathClassification = {
   repo?: string
   detail?: Record<string, unknown>
   /**
+   * Chunked upload phase when this path is create → chunk → complete transport (#167).
+   * Absent for non-transfer routes.
+   */
+  transferPhase?: 'create' | 'chunk' | 'complete' | 'versions.query' | 'read' | null
+  /**
    * False for unknown mutating routes: the proxy must reject them.
    * They are never written as ledger operations (no `other` catch-all).
    */
@@ -74,6 +79,7 @@ export function classifyPath(method: string, pathname: string): PathClassificati
           action: transfer.action,
           ...scoped,
           recognized: true,
+          transferPhase: transfer.phase,
           ...(transfer.detail ? { detail: transfer.detail } : {}),
         }
       }
@@ -169,6 +175,7 @@ export function classifyPath(method: string, pathname: string): PathClassificati
           action: transfer.action,
           ...scoped,
           recognized: true,
+          transferPhase: transfer.phase,
           ...(transfer.detail ? { detail: transfer.detail } : {}),
         }
       }

@@ -40,20 +40,22 @@ export function classifyCommitsTransfer(
   const isRead = m === 'GET' || m === 'HEAD'
 
   if (rest.length === 3 && rest[2] === 'complete' && m === 'POST') {
+    const uploadId = safeDecode(rest[1]!)
     return {
       action: 'commit.publish',
       recognized: true,
-      detail: { commit_id: safeDecode(rest[1]!) },
+      detail: { commit_id: uploadId, upload_id: uploadId },
       phase: 'complete',
     }
   }
   // Create (`…/commits/upload`) or mid-stream chunk POSTs.
   if (m === 'POST' && (rest[1] === 'upload' || rest.length >= 2)) {
     const isCreate = rest[1] === 'upload' && rest.length === 2
+    const uploadId = rest[1] && rest[1] !== 'upload' ? safeDecode(rest[1]) : undefined
     return {
       action: 'commit.upload',
       recognized: true,
-      detail: rest[1] && rest[1] !== 'upload' ? { commit_id: safeDecode(rest[1]) } : undefined,
+      detail: uploadId ? { commit_id: uploadId, upload_id: uploadId } : undefined,
       phase: isCreate ? 'create' : 'chunk',
     }
   }
@@ -77,14 +79,21 @@ export function classifyVersionsTransfer(
   }
   // Version create / chunk PUT/POST / upload-session parts (authz → push @ write).
   if (m === 'POST' || m === 'PUT') {
+    const versionId = rest[1] && rest[1] !== 'uploads' ? safeDecode(rest[1]) : undefined
     const isLegacyChunk = rest.length >= 3 && rest[2] === 'chunks'
+    const isLegacyComplete = rest.length >= 3 && rest[2] === 'complete' && m === 'POST'
     const isSessionPart =
       rest[1] === 'uploads' && rest.length >= 5 && rest[3] === 'parts'
-    const isSessionBegin = rest[1] === 'uploads' && rest.length === 2 && m === 'POST'
+    const sessionId =
+      rest[1] === 'uploads' && rest[2] && rest[2] !== 'parts' ? safeDecode(rest[2]) : undefined
+    const uploadId = versionId ?? sessionId
+    const phase: TransferPhase =
+      isLegacyChunk || isSessionPart ? 'chunk' : isLegacyComplete ? 'complete' : 'create'
     return {
       action: 'commit.upload',
       recognized: true,
-      phase: isLegacyChunk || isSessionPart ? 'chunk' : isSessionBegin ? 'create' : 'create',
+      phase,
+      ...(uploadId ? { detail: { upload_id: uploadId } } : {}),
     }
   }
   if (isRead) return { action: 'repo.read', recognized: true, phase: 'read' }

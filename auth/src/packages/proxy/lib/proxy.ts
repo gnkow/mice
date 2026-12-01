@@ -6,7 +6,12 @@ import { proxyMutationChange, workspaceFilePathsFromPathname, workspaceIdFromAns
 import { interpretRequest } from '../../authentication/session.js'
 import type { SessionUser } from '../../authentication/principal.js'
 import { actorFromUser } from '../../audit/index.js'
-import { appendIntent, appendOutcome } from '../../audit/index.js'
+import {
+  appendIntent,
+  appendOutcome,
+  planTransferAudit,
+  rememberUploadIntent,
+} from '../../audit/index.js'
 import { auditChainBlocked } from '../../audit/index.js'
 import type { AuditEvent, AuditVia } from '../../audit/index.js'
 import { auditUnavailableResponse } from '../../audit/index.js'
@@ -234,11 +239,39 @@ export async function proxyToOxen(
     },
   })
 
-  // Fail closed: nothing reaches oxen unless the intent is on the chain.
+  // Chunked upload (#167): Intent at create, skip chunks, Outcome at complete.
+  const transferPlan = mutating
+    ? await planTransferAudit({
+        transferPhase: classified.transferPhase,
+        uploadId:
+          typeof classified.detail?.upload_id === 'string'
+            ? classified.detail.upload_id
+            : undefined,
+        namespace: ns,
+        repo,
+      })
+    : { mode: 'normal' as const }
+
+  // Fail closed: nothing reaches oxen unless the intent is on the chain
+  // (except chunk PUTs, which ride under the create Intent).
   let intent: AuditEvent | undefined
-  if (mutating) {
+  /** Create Intent kept open until complete — do not Outcome on success. */
+  let openIntentKey: string | undefined
+  /** Complete links Outcome to this create Intent id (no new Intent). */
+  let linkedIntentId: string | undefined
+  const skipTransferAudit = transferPlan.mode === 'skip'
+
+  if (mutating && !skipTransferAudit) {
     try {
-      intent = await appendIntent(auditFields(0))
+      if (transferPlan.mode === 'link_outcome') {
+        linkedIntentId = transferPlan.intentId
+      } else {
+        intent = await appendIntent(auditFields(0))
+        if (transferPlan.mode === 'open_intent') {
+          openIntentKey = transferPlan.key
+          await rememberUploadIntent(transferPlan.key, intent.id)
+        }
+      }
     } catch (err) {
       if (err instanceof AuditDetailPolicyError) {
         return new Response(
@@ -254,6 +287,15 @@ export async function proxyToOxen(
     }
   }
 
+  const outcomeIntentId = () => linkedIntentId ?? intent?.id
+  async function writeOutcome(
+    partial: Parameters<typeof appendOutcome>[1],
+  ): Promise<AuditEvent | null> {
+    const id = outcomeIntentId()
+    if (!id) return null
+    return appendOutcome(id, partial)
+  }
+
   // Validated branches: no direct tip-changing writes (signed MR only).
   if (mutating) {
     const validated = await decideProxiedValidatedBranchWrite({
@@ -267,9 +309,9 @@ export async function proxyToOxen(
       fetchImpl: (input, init) => getUpstreamFetch()(input, init),
     })
     if (!validated.allow) {
-      if (intent) {
+      if (outcomeIntentId()) {
         const fields = auditFields(403)
-        await appendOutcome(intent.id, {
+        await writeOutcome( {
           ...fields,
           detail: {
             ...fields.detail,
@@ -296,9 +338,9 @@ export async function proxyToOxen(
   if (mutating && classified.action === 'merge') {
     const loaded = await loadMergeAuthors(pathname, reqHeaders)
     if (!loaded.ok) {
-      if (intent) {
+      if (outcomeIntentId()) {
         const fields = auditFields(503)
-        await appendOutcome(intent.id, {
+        await writeOutcome( {
           ...fields,
           detail: { ...fields.detail, self_merge: true, reason: 'authors_unavailable' },
         })
@@ -314,9 +356,9 @@ export async function proxyToOxen(
     }
     const selfMerge = decideSelfMerge(user, loaded.authors)
     if (!selfMerge.allow) {
-      if (intent) {
+      if (outcomeIntentId()) {
         const fields = auditFields(403)
-        await appendOutcome(intent.id, {
+        await writeOutcome( {
           ...fields,
           detail: {
             ...fields.detail,
@@ -344,7 +386,7 @@ export async function proxyToOxen(
     (method === 'PATCH' || method === 'PUT') &&
     /\/transfer\/?$/.test(pathname.replace(/\/+$/, '') || '/')
   ) {
-    if (intent) await appendOutcome(intent.id, auditFields(400))
+    await writeOutcome( auditFields(400))
     return new Response(
       JSON.stringify({
         status: 'error',
@@ -386,7 +428,7 @@ export async function proxyToOxen(
       }
     }
     if (!nextName) {
-      if (intent) await appendOutcome(intent.id, auditFields(400))
+      await writeOutcome( auditFields(400))
       return new Response(
         JSON.stringify({
           status: 'error',
@@ -397,12 +439,12 @@ export async function proxyToOxen(
       )
     }
     if (nextName === repo) {
-      if (intent) await appendOutcome(intent.id, { ...auditFields(400), change: EMPTY_AUDIT_CHANGE })
+      await writeOutcome( { ...auditFields(400), change: EMPTY_AUDIT_CHANGE })
       return noChangeResponse()
     }
     const result = await renameRepository(ns, repo, nextName)
     if (!result.ok) {
-      if (intent) await appendOutcome(intent.id, auditFields(400))
+      await writeOutcome( auditFields(400))
       return new Response(
         JSON.stringify({
           status: 'error',
@@ -417,8 +459,8 @@ export async function proxyToOxen(
       status_message: 'resource_updated',
       repository: { namespace: ns, name: nextName },
     })
-    if (intent) {
-      await appendOutcome(intent.id, {
+    if (outcomeIntentId()) {
+      await writeOutcome( {
         ...auditFields(200),
         action: 'repo.rename',
         change: requireAuditChange({ name: repo }, { name: nextName }),
@@ -468,7 +510,7 @@ export async function proxyToOxen(
     const { readRepository } = await import('../../authz/stores.js')
     const row = await readRepository(ns, repo)
     if (!row) {
-      if (intent) await appendOutcome(intent.id, { ...auditFields(400), change: EMPTY_AUDIT_CHANGE })
+      await writeOutcome( { ...auditFields(400), change: EMPTY_AUDIT_CHANGE })
       return new Response(
         JSON.stringify({
           status: 'error',
@@ -545,17 +587,17 @@ export async function proxyToOxen(
     }
   } catch (err) {
     if (err instanceof BodyTooLargeError) {
-      if (intent) await appendOutcome(intent.id, auditFields(413))
+      await writeOutcome( auditFields(413))
       return rejectBodyTooLarge(user, via, method, pathname, err.maxBytes, {
         namespace: classified.namespace,
         repo: classified.repo,
       })
     }
-    if (intent) await appendOutcome(intent.id, auditFields(502))
+    await writeOutcome( auditFields(502))
     throw err
   }
   if (!upstream) {
-    if (intent) await appendOutcome(intent.id, auditFields(503))
+    await writeOutcome( auditFields(503))
     return changeUnavailableResponse()
   }
 
@@ -568,7 +610,7 @@ export async function proxyToOxen(
   const stampedDetail = await stampRepositoryIdOnRepoDetail(method, pathname, upstream)
   if (stampedDetail !== null) responseBody = stampedDetail
 
-  if (intent) {
+  if (outcomeIntentId()) {
     // Buffered once: the dataset versions and the lineage op both read the answer, and the caller is served it.
     let buffered: string | undefined
     if (upstream.ok && upstreamIsJson && typeof responseBody !== 'string') {
@@ -583,47 +625,54 @@ export async function proxyToOxen(
     }
 
     const versions = datasetVersions.after(upstream, buffered)
-    let change: AuditChange
-    try {
-      change = proxyMutationChange({
-        action: classified.action,
-        upstreamOk: upstream.ok,
-        namespace: ns,
-        repo,
-        branch: datasetVersions.branch(),
-        base: datasetVersions.base(),
-        head: versions.dataset?.head,
-        fileDeltas: await lineage.fileDeltas(upstream),
-        paths: workspaceFilePathsFromPathname(pathname),
-        repositoryId:
-          classified.action === 'repo.create'
-            ? createdPhysical?.repositoryId
-            : physicalRepo?.repositoryId,
-        workspaceId:
-          (typeof classified.detail?.workspace_id === 'string' ? classified.detail.workspace_id : undefined) ??
-          bodyWorkspaceId ??
-          workspaceIdFromAnswer(buffered),
-        ...(metadataBefore && metadataAfter
-          ? { metadataBefore, metadataAfter }
-          : {}),
+    // Create Intent stays open until complete (#167) — Outcome only on failure here.
+    const deferSuccessOutcome = Boolean(openIntentKey && upstream.ok)
+    let auditEvent: AuditEvent | null | undefined
+    if (!deferSuccessOutcome) {
+      let change: AuditChange
+      try {
+        change = proxyMutationChange({
+          action: classified.action,
+          upstreamOk: upstream.ok,
+          namespace: ns,
+          repo,
+          branch: datasetVersions.branch(),
+          base: datasetVersions.base(),
+          head: versions.dataset?.head,
+          fileDeltas: await lineage.fileDeltas(upstream),
+          paths: workspaceFilePathsFromPathname(pathname),
+          repositoryId:
+            classified.action === 'repo.create'
+              ? createdPhysical?.repositoryId
+              : physicalRepo?.repositoryId,
+          workspaceId:
+            (typeof classified.detail?.workspace_id === 'string'
+              ? classified.detail.workspace_id
+              : undefined) ??
+            bodyWorkspaceId ??
+            workspaceIdFromAnswer(buffered),
+          ...(metadataBefore && metadataAfter
+            ? { metadataBefore, metadataAfter }
+            : {}),
+        })
+      } catch (err) {
+        if (!(err instanceof NoChangeError)) throw err
+        // The upstream already answered, but nothing changed: refuse, and audit no mutation.
+        await writeOutcome({ ...auditFields(400), change: EMPTY_AUDIT_CHANGE })
+        return noChangeResponse()
+      }
+      const outcomeFields = auditFields(upstream.status, versions)
+      auditEvent = await writeOutcome({
+        ...outcomeFields,
+        change,
+        detail: {
+          ...outcomeFields.detail,
+          ...(mergeAuthors
+            ? selfMergeAuditDetail(user, mergeAuthors, { allow: true })
+            : {}),
+        },
       })
-    } catch (err) {
-      if (!(err instanceof NoChangeError)) throw err
-      // The upstream already answered, but nothing changed: refuse, and audit no mutation.
-      await appendOutcome(intent.id, { ...auditFields(400), change: EMPTY_AUDIT_CHANGE })
-      return noChangeResponse()
     }
-    const outcomeFields = auditFields(upstream.status, versions)
-    const auditEvent = await appendOutcome(intent.id, {
-      ...outcomeFields,
-      change,
-      detail: {
-        ...outcomeFields.detail,
-        ...(mergeAuthors
-          ? selfMergeAuditDetail(user, mergeAuthors, { allow: true })
-          : {}),
-      },
-    })
     await lineage.after(upstream, buffered, auditEvent?.id)
 
     // Tip moved → mark open MRs that pin this branch as stale (#158).

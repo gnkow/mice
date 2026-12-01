@@ -1,6 +1,8 @@
 import {
   AlertTriangle,
   Check,
+  ChevronLeft as ActionChevronLeft,
+  ChevronRight as ActionChevronRight,
   Clock,
   Download as ActionDownload,
   FileSignature as ActionFileSignature,
@@ -11,7 +13,7 @@ import {
   Trash2 as ActionTrash2,
   X,
 } from 'lucide-react'
-import { useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Modal } from '../components/Modal'
 import { StateBlock } from '../components/StateBlock'
@@ -50,6 +52,18 @@ const FILTER_KEYS = [
 ] as const
 type FilterKey = (typeof FILTER_KEYS)[number]
 type Draft = Record<FilterKey, string>
+
+/** Auditor page sizes (#167 Phase 3 feedback). */
+const AUDIT_PAGE_SIZES = [25, 50, 75, 100] as const
+type AuditPageSize = (typeof AUDIT_PAGE_SIZES)[number]
+const DEFAULT_AUDIT_PAGE_SIZE: AuditPageSize = 25
+
+function parseAuditPageSize(raw: string | null): AuditPageSize {
+  const n = Number(raw)
+  return (AUDIT_PAGE_SIZES as readonly number[]).includes(n)
+    ? (n as AuditPageSize)
+    : DEFAULT_AUDIT_PAGE_SIZE
+}
 
 /** `datetime-local` value ↔ ISO for `since` / `until` query params. */
 function isoToLocalInput(iso: string): string {
@@ -394,6 +408,8 @@ export function AuditPage() {
   const [verifying, setVerifying] = useState(false)
   const [verifyResult, setVerifyResult] = useState<AuditVerifyResult | null>(null)
   const [verifyError, setVerifyError] = useState<string | null>(null)
+  /** Prior page cursors for Previous; cleared when filters / page size change. */
+  const [cursorStack, setCursorStack] = useState<string[]>([])
 
   const applied = useMemo(() => {
     const focusRaw = params.get('focus')
@@ -412,11 +428,36 @@ export function AuditPage() {
       workspaceId: params.get('workspace_id') || undefined,
       jobId: params.get('job_id') || undefined,
       orphansOnly: params.get('orphans') === '1' || params.get('orphans') === 'true',
+      limit: parseAuditPageSize(params.get('limit')),
+      cursor: params.get('cursor') || undefined,
     }
   }, [params])
 
+  const filterKey = useMemo(
+    () =>
+      JSON.stringify({
+        since: applied.since,
+        until: applied.until,
+        actor: applied.actor,
+        namespace: applied.namespace,
+        repo: applied.repo,
+        action: applied.action,
+        focus: applied.focus,
+        sessionId: applied.sessionId,
+        workspaceId: applied.workspaceId,
+        jobId: applied.jobId,
+        orphansOnly: applied.orphansOnly,
+        limit: applied.limit,
+      }),
+    [applied],
+  )
+
+  useEffect(() => {
+    setCursorStack([])
+  }, [filterKey])
+
   const state = useAsync(
-    (signal) => loadAudit({ ...applied, limit: 100 }, signal),
+    (signal) => loadAudit(applied, signal),
     [
       applied.since,
       applied.until,
@@ -429,6 +470,8 @@ export function AuditPage() {
       applied.workspaceId,
       applied.jobId,
       applied.orphansOnly,
+      applied.limit,
+      applied.cursor,
     ],
   )
   const facetState = useAsync((signal) => fetchAuditFacets({}, signal), [])
@@ -448,6 +491,11 @@ export function AuditPage() {
     setDraft((d) => ({ ...d, [key]: value }))
   }
 
+  function writeLimit(next: URLSearchParams, limit: AuditPageSize) {
+    if (limit === DEFAULT_AUDIT_PAGE_SIZE) next.delete('limit')
+    else next.set('limit', String(limit))
+  }
+
   function onFilter(e: FormEvent) {
     e.preventDefault()
     const next = new URLSearchParams()
@@ -463,18 +511,22 @@ export function AuditPage() {
     // Manual Action overrides Focus; otherwise keep the active Focus chip.
     if (!draft.action.trim() && applied.focus) next.set('focus', applied.focus)
     if (applied.orphansOnly) next.set('orphans', '1')
+    writeLimit(next, applied.limit)
     setParams(next, { replace: true })
   }
 
   function clearFilters() {
     setDraft(draftFromParams(new URLSearchParams()))
-    setParams({}, { replace: true })
+    const next = new URLSearchParams()
+    writeLimit(next, applied.limit)
+    setParams(next, { replace: true })
   }
 
   function applyPreset(preset: (typeof INVESTIGATION_PRESETS)[number]) {
     const next = new URLSearchParams()
     next.set('focus', preset.id)
     if (applied.orphansOnly) next.set('orphans', '1')
+    writeLimit(next, applied.limit)
     setDraft(draftFromParams(next))
     setParams(next, { replace: true })
   }
@@ -483,6 +535,31 @@ export function AuditPage() {
     const next = new URLSearchParams(params)
     if (applied.orphansOnly) next.delete('orphans')
     else next.set('orphans', '1')
+    next.delete('cursor')
+    writeLimit(next, applied.limit)
+    setParams(next, { replace: true })
+  }
+
+  function setPageSize(size: AuditPageSize) {
+    const next = new URLSearchParams(params)
+    writeLimit(next, size)
+    next.delete('cursor')
+    setParams(next, { replace: true })
+  }
+
+  function goNextPage(nextCursor: string) {
+    setCursorStack((stack) => [...stack, applied.cursor ?? ''])
+    const next = new URLSearchParams(params)
+    next.set('cursor', nextCursor)
+    setParams(next, { replace: true })
+  }
+
+  function goPrevPage() {
+    const prev = cursorStack[cursorStack.length - 1]
+    setCursorStack((stack) => stack.slice(0, -1))
+    const next = new URLSearchParams(params)
+    if (!prev) next.delete('cursor')
+    else next.set('cursor', prev)
     setParams(next, { replace: true })
   }
 
@@ -490,6 +567,8 @@ export function AuditPage() {
 
   const denied = state.kind === 'ok' && state.data.kind === 'denied' ? state.data.reason : null
   const events = state.kind === 'ok' && state.data.kind === 'ok' ? state.data.data.events : null
+  const nextCursor =
+    state.kind === 'ok' && state.data.kind === 'ok' ? state.data.data.nextCursor : null
   const orphanAgingSec =
     (state.kind === 'ok' && state.data.kind === 'ok' ? state.data.data.orphan_aging_sec : undefined) ??
     facets?.orphan_aging_sec ??
@@ -780,99 +859,146 @@ export function AuditPage() {
         }
       >
         {events !== null && (
-          <div className="branches-table-wrap">
-            <table className="branches-table audit-table">
-              <thead>
-                <tr>
-                  <th className="audit-col-status" scope="col">
-                    <span className="visually-hidden">Status</span>
-                  </th>
-                  <th>When</th>
-                  <th>Actor</th>
-                  <th>Action</th>
-                  <th>Resource</th>
-                  <th>Reason</th>
-                  <th>Change control</th>
-                  <th>Change</th>
-                  <th className="audit-col-actions">Evidence</th>
-                </tr>
-              </thead>
-              <tbody>
-                {events.map((ev) => (
-                  <tr
-                    key={ev.id}
-                    data-audit-id={ev.id}
-                    data-audit-phase={ev.phase ?? ''}
-                    data-orphan-aged={ev.orphan_aged ? 'true' : undefined}
-                    className={
-                      ev.orphan_aged
-                        ? 'audit-row-orphan audit-row-orphan-aged'
-                        : ev.phase === 'intent' || ev.orphan
-                          ? 'audit-row-orphan'
-                          : undefined
-                    }
-                    data-testid={ev.phase === 'intent' || ev.orphan ? 'audit-orphan-intent' : undefined}
-                  >
-                    <AuditStatusCell event={ev} />
-                    <td className="mono small audit-when" title={ev.ts}>
-                      {formatTs(ev.ts)}
-                    </td>
-                    <td>
-                      <div>{ev.actor.name}</div>
-                      <div className="muted small">{ev.actor.email}</div>
-                    </td>
-                    <td title={ev.action}>
-                      <div>{actionLabel(ev)}</div>
-                      <div className="muted small mono">{ev.action}</div>
-                      {ev.phase === 'intent' || ev.orphan ? (
-                        <span
-                          className={`ns-tag ${ev.orphan_aged ? 'ns-tag-warn' : 'ns-tag-muted'}`}
-                          title={
-                            ev.orphan_aged
-                              ? `Unpaired Intent older than ${Math.round(orphanAgingSec / 60)} minutes`
-                              : 'This Intent has no Outcome yet'
-                          }
-                          data-testid="audit-orphan-badge"
-                        >
-                          {ev.orphan_aged ? 'Aged orphan' : 'No Outcome'}
-                        </span>
-                      ) : null}
-                    </td>
-                    <td>
-                      <ResourceUriCell event={ev} />
-                    </td>
-                    <td className="small audit-reason">
-                      {(() => {
-                        const reason = eventReason(ev)
-                        if (!reason) return <span className="muted">—</span>
-                        return (
-                          <>
-                            {ev.category ? (
-                              <div className="muted small">{ev.category.replace(/_/g, ' ')}</div>
-                            ) : null}
-                            <div className="audit-reason-text" title={reason}>
-                              {reason}
-                            </div>
-                          </>
-                        )
-                      })()}
-                    </td>
-                    <td>
-                      <ChangeControlCell event={ev} />
-                    </td>
-                    <td className="audit-change-cell">
-                      <ChangeCell event={ev} />
-                    </td>
-                    <td className="audit-col-actions">
-                      <div className="audit-signature-actions btn-row">
-                        <SignatureEvidence event={ev} />
-                      </div>
-                    </td>
+          <>
+            <div className="branches-table-wrap">
+              <table className="branches-table audit-table">
+                <thead>
+                  <tr>
+                    <th className="audit-col-status" scope="col">
+                      <span className="visually-hidden">Status</span>
+                    </th>
+                    <th>When</th>
+                    <th>Actor</th>
+                    <th>Action</th>
+                    <th>Resource</th>
+                    <th>Reason</th>
+                    <th>Change control</th>
+                    <th>Change</th>
+                    <th className="audit-col-actions">Evidence</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {events.map((ev) => (
+                    <tr
+                      key={ev.id}
+                      data-audit-id={ev.id}
+                      data-audit-phase={ev.phase ?? ''}
+                      data-orphan-aged={ev.orphan_aged ? 'true' : undefined}
+                      className={
+                        ev.orphan_aged
+                          ? 'audit-row-orphan audit-row-orphan-aged'
+                          : ev.phase === 'intent' || ev.orphan
+                            ? 'audit-row-orphan'
+                            : undefined
+                      }
+                      data-testid={ev.phase === 'intent' || ev.orphan ? 'audit-orphan-intent' : undefined}
+                    >
+                      <AuditStatusCell event={ev} />
+                      <td className="mono small audit-when" title={ev.ts}>
+                        {formatTs(ev.ts)}
+                      </td>
+                      <td>
+                        <div>{ev.actor.name}</div>
+                        <div className="muted small">{ev.actor.email}</div>
+                      </td>
+                      <td title={ev.action}>
+                        <div>{actionLabel(ev)}</div>
+                        <div className="muted small mono">{ev.action}</div>
+                        {ev.phase === 'intent' || ev.orphan ? (
+                          <span
+                            className={`ns-tag ${ev.orphan_aged ? 'ns-tag-warn' : 'ns-tag-muted'}`}
+                            title={
+                              ev.orphan_aged
+                                ? `Unpaired Intent older than ${Math.round(orphanAgingSec / 60)} minutes`
+                                : 'This Intent has no Outcome yet'
+                            }
+                            data-testid="audit-orphan-badge"
+                          >
+                            {ev.orphan_aged ? 'Aged orphan' : 'No Outcome'}
+                          </span>
+                        ) : null}
+                      </td>
+                      <td>
+                        <ResourceUriCell event={ev} />
+                      </td>
+                      <td className="small audit-reason">
+                        {(() => {
+                          const reason = eventReason(ev)
+                          if (!reason) return <span className="muted">—</span>
+                          return (
+                            <>
+                              {ev.category ? (
+                                <div className="muted small">{ev.category.replace(/_/g, ' ')}</div>
+                              ) : null}
+                              <div className="audit-reason-text" title={reason}>
+                                {reason}
+                              </div>
+                            </>
+                          )
+                        })()}
+                      </td>
+                      <td>
+                        <ChangeControlCell event={ev} />
+                      </td>
+                      <td className="audit-change-cell">
+                        <ChangeCell event={ev} />
+                      </td>
+                      <td className="audit-col-actions">
+                        <div className="audit-signature-actions btn-row">
+                          <SignatureEvidence event={ev} />
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="audit-pager" data-testid="audit-pager">
+              <label className="audit-page-size">
+                <span className="muted small">Rows</span>
+                <select
+                  value={applied.limit}
+                  onChange={(e) => setPageSize(parseAuditPageSize(e.target.value))}
+                  aria-label="Rows per page"
+                  data-testid="audit-page-size"
+                >
+                  {AUDIT_PAGE_SIZES.map((size) => (
+                    <option key={size} value={size}>
+                      {size}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <nav className="pagination" aria-label="Audit pages">
+                <button
+                  type="button"
+                  className="btn ghost"
+                  disabled={cursorStack.length === 0}
+                  onClick={goPrevPage}
+                  data-testid="audit-page-prev"
+                >
+                  <ActionChevronLeft size={14} aria-hidden="true" className="button-label-icon" />
+                  Previous
+                </button>
+                <span className="pagination-status muted small">
+                  {events.length} on this page
+                  {applied.cursor || nextCursor ? ` · ${applied.limit} per page` : ''}
+                </span>
+                <button
+                  type="button"
+                  className="btn ghost"
+                  disabled={!nextCursor}
+                  onClick={() => {
+                    if (nextCursor) goNextPage(nextCursor)
+                  }}
+                  data-testid="audit-page-next"
+                >
+                  <ActionChevronRight size={14} aria-hidden="true" className="button-label-icon" />
+                  Next
+                </button>
+              </nav>
+            </div>
+          </>
         )}
       </StateBlock>
     </main>

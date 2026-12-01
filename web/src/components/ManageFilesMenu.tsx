@@ -6,6 +6,7 @@ import {
   createWorkspace,
   deleteWorkspace,
   exportZip,
+  getFileMetadata,
   mergeWorkspace,
   triggerDownload,
   uploadFile,
@@ -27,6 +28,7 @@ import { joinPath } from '../lib/oxen/paths'
 import { OxenApiError } from '../lib/oxen/types'
 import {
   formatUploadErrorMessage,
+  sameOxenContentHash,
   settleUploadAbort,
 } from '../lib/oxen/uploadControl'
 import { withTimeout } from '../lib/oxen/withTimeout'
@@ -334,58 +336,94 @@ export function ManageFilesMenu({
             prepared.push({ file, versionId })
           }
 
-          setCurrentFile(large[0].name)
-          setProgress(initialLargeUploadProgress(large[0].size, UPLOAD_LARGE_THRESHOLD))
-          const created = await withTimeout(
-            createWorkspace(
-              namespace,
-              repo,
-              branch,
-              `mice-upload-${Date.now().toString(36)}`,
-              signal,
-            ),
-            WORKSPACE_CREATE_TIMEOUT_MS,
-            'Creating upload workspace timed out. Check the branch exists and try again.',
-          )
-          const workspaceId = created.workspace.id
-          try {
-            for (const { file, versionId } of prepared) {
-              setCurrentFile(file.name)
-              const result = await uploadLargeFile(namespace, repo, file, {
-                dstDir: destRoot,
-                workspaceId,
-                versionId,
-                onProgress: setProgress,
+          // After hash, skip files whose tip path already has the same content —
+          // avoids chunk upload + merge NoChanges (#167 feedback).
+          const toUpload: { file: File; versionId: string }[] = []
+          const unchanged: string[] = []
+          for (const item of prepared) {
+            const dest = joinPath(destRoot, item.file.name)
+            try {
+              const meta = await getFileMetadata(
+                namespace,
+                repo,
+                branch,
+                dest,
                 signal,
-              })
-              const resumeNote =
-                result.resumedFromOffset && result.resumedFromOffset > 0
-                  ? `, resumed from ${formatBytes(result.resumedFromOffset)}`
-                  : ''
-              results.push(
-                `${file.name} (chunked, ${formatBytes(file.size)}, ${result.numChunks} chunks${resumeNote})`,
               )
+              if (sameOxenContentHash(item.versionId, meta.entry?.hash)) {
+                unchanged.push(item.file.name)
+                continue
+              }
+            } catch (err) {
+              if (!(err instanceof OxenApiError && err.status === 404)) throw err
             }
-            setProgress({
-              phase: 'commit',
-              bytesSent: large.reduce((n, f) => n + f.size, 0),
-              totalBytes: large.reduce((n, f) => n + f.size, 0),
-              chunksDone: 0,
-              chunksTotal: 0,
-            })
-            const names = large.map((f) => f.name).join(', ')
-            await mergeWorkspace(
-              namespace,
-              repo,
-              workspaceId,
-              branch,
-              uploadMessage.trim() ||
-                (large.length === 1 ? `Add ${large[0].name}` : `Add ${names}`),
-              signal,
+            toUpload.push(item)
+          }
+          for (const name of unchanged) {
+            results.push(`${name} (unchanged — already on branch)`)
+          }
+
+          if (toUpload.length > 0) {
+            setCurrentFile(toUpload[0].file.name)
+            setProgress(
+              initialLargeUploadProgress(
+                toUpload[0].file.size,
+                UPLOAD_LARGE_THRESHOLD,
+              ),
             )
-          } finally {
-            // Cleanup without the aborted signal so Stop/Cancel still delete the ephemeral workspace.
-            await deleteWorkspace(namespace, repo, workspaceId).catch(() => undefined)
+            const created = await withTimeout(
+              createWorkspace(
+                namespace,
+                repo,
+                branch,
+                `mice-upload-${Date.now().toString(36)}`,
+                signal,
+              ),
+              WORKSPACE_CREATE_TIMEOUT_MS,
+              'Creating upload workspace timed out. Check the branch exists and try again.',
+            )
+            const workspaceId = created.workspace.id
+            try {
+              for (const { file, versionId } of toUpload) {
+                setCurrentFile(file.name)
+                const result = await uploadLargeFile(namespace, repo, file, {
+                  dstDir: destRoot,
+                  workspaceId,
+                  versionId,
+                  onProgress: setProgress,
+                  signal,
+                })
+                const resumeNote =
+                  result.resumedFromOffset && result.resumedFromOffset > 0
+                    ? `, resumed from ${formatBytes(result.resumedFromOffset)}`
+                    : ''
+                results.push(
+                  `${file.name} (chunked, ${formatBytes(file.size)}, ${result.numChunks} chunks${resumeNote})`,
+                )
+              }
+              setProgress({
+                phase: 'commit',
+                bytesSent: toUpload.reduce((n, x) => n + x.file.size, 0),
+                totalBytes: toUpload.reduce((n, x) => n + x.file.size, 0),
+                chunksDone: 0,
+                chunksTotal: 0,
+              })
+              const names = toUpload.map((x) => x.file.name).join(', ')
+              await mergeWorkspace(
+                namespace,
+                repo,
+                workspaceId,
+                branch,
+                uploadMessage.trim() ||
+                  (toUpload.length === 1
+                    ? `Add ${toUpload[0].file.name}`
+                    : `Add ${names}`),
+                signal,
+              )
+            } finally {
+              // Cleanup without the aborted signal so Stop/Cancel still delete the ephemeral workspace.
+              await deleteWorkspace(namespace, repo, workspaceId).catch(() => undefined)
+            }
           }
         }
 

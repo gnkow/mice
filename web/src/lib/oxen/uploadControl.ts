@@ -75,12 +75,32 @@ export function shouldRestartUploadFromZero(
   )
 }
 
+/** Oxen content hashes are hex; strip leading zeros so local XXH and tip meta compare equal. */
+export function normalizeOxenContentHash(hash: string | null | undefined): string {
+  const h = (hash ?? '').trim().toLowerCase()
+  if (!h) return ''
+  return h.replace(/^0+/, '') || '0'
+}
+
+/** True when the tip already holds this content (same oxen version id / entry hash). */
+export function sameOxenContentHash(
+  localHash: string | null | undefined,
+  remoteHash: string | null | undefined,
+): boolean {
+  const a = normalizeOxenContentHash(localHash)
+  const b = normalizeOxenContentHash(remoteHash)
+  return Boolean(a && b && a === b)
+}
+
 /** Prefer a human sentence over oxen's bare status_message codes. */
 export function formatUploadErrorMessage(err: unknown): string {
   const text = errorText(err).trim()
   if (!text) return 'Upload failed'
   if (/^internal_server_error$/i.test(text)) {
     return 'Upload failed on the server (missing or incomplete chunks). Try again — the upload will restart from the beginning if needed.'
+  }
+  if (/^no_?changes$/i.test(text)) {
+    return 'Nothing to commit — this path already has the same content on the branch.'
   }
   // Chunk PUT sometimes returns the whole JSON body as Error.message.
   try {

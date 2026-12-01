@@ -41,6 +41,21 @@ describe('oxenTransferPath (#162)', () => {
     assert.ok(c && c !== 'unclassified')
     assert.equal(c.action, 'commit.upload')
     assert.equal(c.phase, 'chunk')
+    assert.equal(c.detail?.upload_id, 'v1')
+  })
+
+  it('classifies versions/:id/create and complete with upload_id (#167)', () => {
+    const create = classifyVersionsTransfer('POST', ['versions', 'v1', 'create'])
+    assert.ok(create && create !== 'unclassified')
+    assert.equal(create.action, 'commit.upload')
+    assert.equal(create.phase, 'create')
+    assert.equal(create.detail?.upload_id, 'v1')
+
+    const complete = classifyVersionsTransfer('POST', ['versions', 'v1', 'complete'])
+    assert.ok(complete && complete !== 'unclassified')
+    assert.equal(complete.action, 'commit.upload')
+    assert.equal(complete.phase, 'complete')
+    assert.equal(complete.detail?.upload_id, 'v1')
   })
 
   it('classifies versions/uploads begin and parts as transfer Write', () => {
@@ -88,6 +103,17 @@ describe('oxenTransferPath (#162)', () => {
       assert.equal(r.minRole, 'write', path)
       assert.equal(r.recognized, true, path)
     }
+  })
+
+  it('interpretRequest plumbs transferPhase and upload_id (#167)', () => {
+    const create = interpretRequest('POST', '/api/repos/n/r/versions/v1/create')
+    assert.equal(create.transferPhase, 'create')
+    assert.equal(create.detail?.upload_id, 'v1')
+    const chunk = interpretRequest('PUT', '/api/repos/n/r/versions/v1/chunks')
+    assert.equal(chunk.transferPhase, 'chunk')
+    const complete = interpretRequest('POST', '/api/repos/n/r/versions/v1/complete')
+    assert.equal(complete.transferPhase, 'complete')
+    assert.equal(complete.detail?.upload_id, 'v1')
   })
 
   it('Write collaborator may transfer; Read may not', async () => {

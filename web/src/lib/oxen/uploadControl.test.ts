@@ -4,7 +4,9 @@ import {
   completeNumChunks,
   formatUploadErrorMessage,
   isStaleUploadGeneration,
+  normalizeOxenContentHash,
   resolveUploadAbortAction,
+  sameOxenContentHash,
   settleUploadAbort,
   shouldRestartUploadFromZero,
   shouldSkipVersionCreate,
@@ -139,5 +141,19 @@ describe('formatUploadErrorMessage', () => {
     const msg = formatUploadErrorMessage(new Error('internal_server_error'))
     assert.match(msg, /Upload failed on the server/i)
     assert.doesNotMatch(msg, /^internal_server_error$/i)
+  })
+
+  it('rewrites NoChanges after a no-op merge', () => {
+    const msg = formatUploadErrorMessage(new Error('NoChanges'))
+    assert.match(msg, /already has the same content/i)
+  })
+})
+
+describe('sameOxenContentHash', () => {
+  it('matches tip meta hashes that keep leading zeros', () => {
+    assert.equal(normalizeOxenContentHash('00abc'), 'abc')
+    assert.equal(sameOxenContentHash('abc', '00abc'), true)
+    assert.equal(sameOxenContentHash('abc', 'abd'), false)
+    assert.equal(sameOxenContentHash('', 'abc'), false)
   })
 })

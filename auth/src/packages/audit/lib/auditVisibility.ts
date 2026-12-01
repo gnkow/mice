@@ -84,6 +84,12 @@ export async function getAuditVisibility(): Promise<AuditVisibilityState> {
   const hidden = Array.isArray(row.hiddenActions)
     ? row.hiddenActions.filter((a): a is string => typeof a === 'string' && known.has(a)).sort()
     : []
+  // #167: create/complete upload evidence must stay Auditor-visible even when an older
+  // Settings row still hides transport noise from the per-chunk era.
+  const migrated = hidden.filter((a) => a !== 'commit.upload')
+  if (migrated.length !== hidden.length) {
+    return setAuditVisibility(migrated)
+  }
   return {
     hiddenActions: hidden,
     updatedAt: row.updatedAt.toISOString(),

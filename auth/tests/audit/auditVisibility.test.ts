@@ -29,7 +29,8 @@ describe('auditVisibility', () => {
     const known = new Set(knownAuditActions().map((a) => a.value))
     assert.ok(defaults.includes('auth.login'))
     assert.ok(defaults.includes('audit.browse'))
-    assert.ok(defaults.includes('commit.upload'))
+    // #167: chunked upload create/complete evidence stays visible (chunks are silent).
+    assert.ok(!defaults.includes('commit.upload'))
     assert.ok(!defaults.includes('file.write'))
     assert.ok(!defaults.includes('merge'))
     assert.ok(!defaults.includes('esign.revoked'))

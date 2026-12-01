@@ -58,6 +58,15 @@ export {
 export { auditMutation } from './lib/auditMutation.js'
 export { replayAuditQueryIndex, verifyAuditQueryIndex } from './lib/auditQueryIndex.js'
 export { carryFromIntent, orphanIntents } from './lib/auditIntentOutcome.js'
+export {
+  createMemoryUploadIntentStore,
+  planTransferAudit,
+  rememberUploadIntent,
+  uploadAuditKey,
+  uploadIntentStore,
+  useUploadIntentStore,
+} from './lib/chunkedUploadAudit.js'
+export type { TransferAuditPlan, UploadIntentStore } from './lib/chunkedUploadAudit.js'
 export { intentReasonFields } from './lib/auditReasonFields.js'
 
 // --- query / export ---
