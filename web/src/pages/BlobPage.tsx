@@ -1,4 +1,4 @@
-import { History as ActionHistory, Save as ActionSave, X as ActionX } from 'lucide-react'
+import { ArchiveRestore as ActionArchiveRestore, History as ActionHistory, Save as ActionSave, X as ActionX } from 'lucide-react'
 import { Eye, Info, Tags, History, GitFork, type LucideIcon } from 'lucide-react'
 import { MetaBody } from '../components/MetaPanel'
 import { useEffect, useRef, useState } from 'react'
@@ -36,6 +36,7 @@ import {
   restoreFile,
   triggerDownload,
   uploadFile,
+  uploadZipArchive,
 } from '../lib/oxen/api'
 import { isCeremonyCancelled } from '../lib/ceremonyCancelled'
 import { confirmDelete } from '../lib/confirmDelete'
@@ -47,7 +48,8 @@ import {
 import { fetchValidatedBranches } from '../lib/validatedBranches'
 import { fetchLineage, rebuildLineage } from '../lib/lineage'
 import { formatBytes } from '../lib/oxen/client'
-import { looksLikeCommitId, parentPath } from '../lib/oxen/paths'
+import { baseName, looksLikeCommitId, parentPath } from '../lib/oxen/paths'
+import { isZipFilename } from '../lib/oxen/zipName'
 import { OxenApiError, type MetadataEntry } from '../lib/oxen/types'
 import { formatRelativeTime } from '../lib/time'
 
@@ -324,6 +326,49 @@ export function BlobPage() {
           : err instanceof Error
             ? err.message
             : 'Hash download failed',
+      )
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function onUnpackZip() {
+    closeMore()
+    if (onCommitRef) {
+      setActionError('Unpack requires a branch tip. Switch to a branch first.')
+      return
+    }
+    if (!isZipFilename(path)) return
+    setBusy(true)
+    setActionError(null)
+    setActionInfo(null)
+    try {
+      const name = baseName(path)
+      const destDir = parentPath(path)
+      const blob = await downloadFile(namespace, repo, branch, path)
+      const file = new File([blob], name, { type: 'application/zip' })
+      const res = await uploadZipArchive(
+        namespace,
+        repo,
+        writeBranch,
+        destDir,
+        file,
+        `Unpack ${name}`,
+      )
+      setActionInfo(
+        `Unpacked ${name} → ${destDir || 'branch root'} (commit ${res.commit.id.slice(0, 8)})`,
+      )
+      navigate(
+        `/n/${encodeURIComponent(namespace)}/r/${encodeURIComponent(repo)}/tree/${encodeURIComponent(writeBranch)}${destDir ? `/${destDir}` : ''}`,
+      )
+    } catch (err) {
+      if (isCeremonyCancelled(err)) return
+      setActionError(
+        err instanceof OxenApiError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : 'Unpack failed',
       )
     } finally {
       setBusy(false)
@@ -650,6 +695,17 @@ export function BlobPage() {
                 <GraphIcon size={15} />
                 View lineage
               </button>
+              {canMutateFile && isZipFilename(path) ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={busy}
+                  onClick={() => void onUnpackZip()}
+                >
+                  <ActionArchiveRestore size={15} />
+                  Unpack zip
+                </button>
+              ) : null}
               {canMutateFile ? (
                 <>
                   <hr className="blob-ops-sep" />

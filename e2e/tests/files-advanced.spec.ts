@@ -255,7 +255,7 @@ test.describe('files advanced (F-05–F-15)', () => {
     await section.locator('input[name="file"]').setInputFiles(
       path.join(fixtures, 'sample.zip'),
     )
-    await section.getByRole('button', { name: 'Upload & unpack' }).click()
+    await section.getByRole('button', { name: 'Unpack' }).click()
     await expect(page.locator('main .flash-success')).toContainText(/Zip unpacked/i, {
       timeout: 30_000,
     })

@@ -56,6 +56,14 @@ const DATASET: ReasonPolicyEntry[] = [
     coverage: 'auth/src/auditReason.test.ts',
   },
   {
+    id: 'ds.import.zip',
+    surface: 'dataset',
+    key: 'import.zip',
+    reason: 'exempt',
+    rationale: 'Create-shaped unpack of a new archive into the repository; same carve-out as file.write.',
+    coverage: 'auth/tests/authz/importZipAuthz.test.ts; auth/src/auditReasonPolicy.test.ts',
+  },
+  {
     id: 'ds.file.delete',
     surface: 'dataset',
     key: 'file.delete',
@@ -122,7 +130,9 @@ const DATASET: ReasonPolicyEntry[] = [
     id: 'ds.workspace.merge',
     surface: 'dataset',
     key: 'workspace.merge',
-    reason: 'required',
+    reason: 'exempt',
+    rationale:
+      'Lands staged workspace content onto a branch tip; create-shaped completion of already-written staging (e.g. large upload), same ceremony carve-out as file.write.',
     coverage: 'auth/src/auditReasonPolicy.test.ts',
   },
 ]

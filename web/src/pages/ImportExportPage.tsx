@@ -1,4 +1,4 @@
-import { Download as ActionDownload, Import as ActionImport, Pencil as ActionPencil, Upload as ActionUpload } from 'lucide-react'
+import { ArchiveRestore as ActionArchiveRestore, Download as ActionDownload, Import as ActionImport, Pencil as ActionPencil, Upload as ActionUpload } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { Breadcrumbs, repoCrumbs } from '../components/Breadcrumbs'
@@ -8,8 +8,12 @@ import {
   exportZip,
   listBranches,
   triggerDownload,
+  uploadFile,
+  uploadLargeFileToBranch,
+  UPLOAD_LARGE_THRESHOLD,
   uploadZipArchive,
 } from '../lib/oxen/api'
+import { joinPath } from '../lib/oxen/paths'
 import { OxenApiError } from '../lib/oxen/types'
 
 export function ImportExportPage() {
@@ -74,16 +78,35 @@ export function ImportExportPage() {
     const input = form.elements.namedItem('file') as HTMLInputElement
     const file = input.files?.[0]
     if (!file) return
+    const submitter = (e.nativeEvent as SubmitEvent).submitter as
+      | HTMLButtonElement
+      | null
+    const mode = submitter?.value === 'upload' ? 'upload' : 'unpack'
+    const destRoot = zipDir.trim()
     void run(async () => {
-      const res = await uploadZipArchive(
-        namespace,
-        repo,
-        branch,
-        zipDir.trim(),
-        file,
-        commitMsg(`Unpack ${file.name}`),
-      )
-      setInfo(`Zip unpacked → commit ${res.commit.id.slice(0, 8)}`)
+      if (mode === 'upload') {
+        const dest = joinPath(destRoot, file.name)
+        const message = commitMsg(`Add ${file.name}`)
+        if (file.size >= UPLOAD_LARGE_THRESHOLD) {
+          await uploadLargeFileToBranch(namespace, repo, branch, file, {
+            dstDir: destRoot,
+            message,
+          })
+        } else {
+          await uploadFile(namespace, repo, branch, dest, file, message)
+        }
+        setInfo(`Uploaded ${file.name} → ${dest || file.name}`)
+      } else {
+        const res = await uploadZipArchive(
+          namespace,
+          repo,
+          branch,
+          destRoot,
+          file,
+          commitMsg(`Unpack ${file.name}`),
+        )
+        setInfo(`Zip unpacked → commit ${res.commit.id.slice(0, 8)}`)
+      }
       form.reset()
     })
   }
@@ -232,15 +255,10 @@ export function ImportExportPage() {
         <>
           <section className="panel">
             <h2 className="section-label">Upload zip archive</h2>
+            <p className="muted small">
+              Upload keeps the zip as a file; Unpack expands it onto the branch.
+            </p>
             <form className="form" onSubmit={onZipUpload}>
-              <label>
-                Destination directory
-                <input
-                  value={zipDir}
-                  onChange={(e) => setZipDir(e.target.value)}
-                  placeholder="empty = branch root"
-                />
-              </label>
               <label>
                 Zip file
                 <input
@@ -250,10 +268,37 @@ export function ImportExportPage() {
                   required
                 />
               </label>
+              <label>
+                Destination directory
+                <input
+                  value={zipDir}
+                  onChange={(e) => setZipDir(e.target.value)}
+                  placeholder="empty = branch root"
+                />
+              </label>
               {messageField}
-              <button className="btn" type="submit" disabled={busy}>
-                <ActionUpload size={14} aria-hidden="true" className="button-label-icon" />Upload & unpack
-              </button>
+              <div className="btn-row">
+                <button
+                  className="btn ghost"
+                  type="submit"
+                  name="mode"
+                  value="upload"
+                  disabled={busy}
+                >
+                  <ActionUpload size={14} aria-hidden="true" className="button-label-icon" />
+                  {busy ? 'Working…' : 'Upload'}
+                </button>
+                <button
+                  className="btn"
+                  type="submit"
+                  name="mode"
+                  value="unpack"
+                  disabled={busy}
+                >
+                  <ActionArchiveRestore size={14} aria-hidden="true" className="button-label-icon" />
+                  {busy ? 'Working…' : 'Unpack'}
+                </button>
+              </div>
             </form>
           </section>
         </>

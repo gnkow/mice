@@ -1,4 +1,4 @@
-import { Copy as ActionCopy, FilePenLine as ActionFilePenLine, MoveRight as ActionMoveRight, Pencil as ActionPencil, Tags as ActionTags, Trash2 as ActionTrash2, X as ActionX } from 'lucide-react'
+import { ArchiveRestore as ActionArchiveRestore, Copy as ActionCopy, FilePenLine as ActionFilePenLine, MoveRight as ActionMoveRight, Pencil as ActionPencil, Tags as ActionTags, Trash2 as ActionTrash2, X as ActionX } from 'lucide-react'
 import { MetaPills } from '../components/MetaPills'
 import { MetaModal } from '../components/MetaModal'
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
@@ -27,6 +27,7 @@ import {
   moveFile,
   restoreFile,
   triggerDownload,
+  uploadZipArchive,
 } from '../lib/oxen/api'
 import { isCeremonyCancelled } from '../lib/ceremonyCancelled'
 import { confirmDelete } from '../lib/confirmDelete'
@@ -46,6 +47,7 @@ import {
   parentPath,
 } from '../lib/oxen/paths'
 import { OxenApiError } from '../lib/oxen/types'
+import { isZipFilename } from '../lib/oxen/zipName'
 import { formatRelativeTime } from '../lib/time'
 
 function findReadme(names: string[]): string | null {
@@ -173,6 +175,33 @@ export function TreePage() {
     } finally {
       setBusy(false)
     }
+  }
+
+  function onUnpackZip(entryPath: string) {
+    if (onCommitRef) {
+      setError('Unpack requires a branch tip. Switch to a branch first.')
+      return
+    }
+    for (const el of document.querySelectorAll('.row-more[open]')) {
+      el.removeAttribute('open')
+    }
+    const name = baseName(entryPath)
+    const destDir = parentPath(entryPath)
+    void run(async () => {
+      const blob = await downloadFile(namespace, repo, branch, entryPath)
+      const file = new File([blob], name, { type: 'application/zip' })
+      const res = await uploadZipArchive(
+        namespace,
+        repo,
+        writeBranch,
+        destDir,
+        file,
+        `Unpack ${name}`,
+      )
+      setInfo(
+        `Unpacked ${name} → ${destDir || 'branch root'} (commit ${res.commit.id.slice(0, 8)})`,
+      )
+    })
   }
 
   async function onDelete(entryPath: string, isDir: boolean) {
@@ -800,8 +829,18 @@ export function TreePage() {
                             !entry.is_dir && entry.data_type === 'tabular'
                           const showMeta = canEditMetadata
                           const showMutate = canMutatePaths && !entry.is_dir
+                          const showUnpack =
+                            canMutatePaths &&
+                            !entry.is_dir &&
+                            isZipFilename(entry.filename)
                           const showDelete = canMutatePaths
-                          if (!showTable && !showMeta && !showMutate && !showDelete) {
+                          if (
+                            !showTable &&
+                            !showMeta &&
+                            !showMutate &&
+                            !showUnpack &&
+                            !showDelete
+                          ) {
                             return null
                           }
                           return (
@@ -887,9 +926,26 @@ export function TreePage() {
                                     </button>
                                   </>
                                 ) : null}
+                                {showUnpack ? (
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => onUnpackZip(entryPath)}
+                                  >
+                                    <ActionArchiveRestore
+                                      size={14}
+                                      aria-hidden="true"
+                                      className="button-label-icon"
+                                    />
+                                    Unpack
+                                  </button>
+                                ) : null}
                                 {showDelete ? (
                                   <>
-                                    {(showMeta || showTable || showMutate) && (
+                                    {(showMeta ||
+                                      showTable ||
+                                      showMutate ||
+                                      showUnpack) && (
                                       <hr className="menu-sep" />
                                     )}
                                     <button

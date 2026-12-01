@@ -43,6 +43,12 @@ import type {
 import { OxenApiError } from './types'
 import { xxh128File } from './hash'
 import {
+  completeNumChunks,
+  formatUploadErrorMessage,
+  shouldRestartUploadFromZero,
+  shouldSkipVersionCreate,
+} from './uploadControl'
+import {
   chunkOffsetsFrom,
   clearLargeUploadCheckpoint,
   loadLargeUploadCheckpoint,
@@ -1287,20 +1293,40 @@ export async function uploadLargeFile(
   opts: {
     dstDir?: string
     workspaceId?: string
+    /**
+     * When the caller already hashed the file (so the UI can show hash progress
+     * before any network), skip a second full-file hash.
+     */
+    versionId?: string
     onProgress?: (p: LargeUploadProgress) => void
     signal?: AbortSignal
   } = {},
 ): Promise<{ versionId: string; numChunks: number; resumedFromOffset?: number }> {
   const { dstDir = '', workspaceId, onProgress, signal } = opts
-  onProgress?.({
-    phase: 'hash',
-    bytesSent: 0,
-    totalBytes: file.size,
-    chunksDone: 0,
-    chunksTotal: 0,
-  })
-  const versionId = await xxh128File(file)
   const chunksTotal = Math.max(1, Math.ceil(file.size / LARGE_CHUNK))
+  let versionId = opts.versionId?.trim() || ''
+  if (!versionId) {
+    onProgress?.({
+      phase: 'hash',
+      bytesSent: 0,
+      totalBytes: file.size,
+      chunksDone: 0,
+      chunksTotal,
+    })
+    versionId = await xxh128File(
+      file,
+      (bytesRead, totalBytes) => {
+        onProgress?.({
+          phase: 'hash',
+          bytesSent: bytesRead,
+          totalBytes,
+          chunksDone: 0,
+          chunksTotal,
+        })
+      },
+      signal,
+    )
+  }
   const identity = {
     namespace,
     repo,
@@ -1308,99 +1334,150 @@ export async function uploadLargeFile(
     size: file.size,
   }
   const checkpoint = loadLargeUploadCheckpoint(identity)
-  const startOffset = resumeOffsetFromCheckpoint(checkpoint, file.size)
-  const offsets = chunkOffsetsFrom(startOffset, file.size, LARGE_CHUNK)
-  // complete expects the total number of chunks for the whole file, not the resume slice.
-  const numChunksForComplete = chunksTotal
+  const resumeOffset = resumeOffsetFromCheckpoint(checkpoint, file.size)
 
-  onProgress?.({
-    phase: 'create',
-    bytesSent: startOffset,
-    totalBytes: file.size,
-    chunksDone: Math.floor(startOffset / LARGE_CHUNK),
-    chunksTotal,
-  })
-  await oxenFetch<StatusMessage>(
-    `${repoBase(namespace, repo)}/versions/${encodeURIComponent(versionId)}/create`,
-    {
-      method: 'POST',
-      body: {
-        hash: versionId,
-        file_name: file.name,
-        size: file.size,
-        dst_dir: dstDir || undefined,
-      },
-      signal,
-    },
-  )
+  const run = async (startOffset: number) => {
+    const offsets = chunkOffsetsFrom(startOffset, file.size, LARGE_CHUNK)
+    // complete expects the total number of chunks for the whole file, not the resume slice.
+    const numChunksForComplete = completeNumChunks(file.size, LARGE_CHUNK)
 
-  let offset = startOffset
-  let chunksDone = Math.floor(startOffset / LARGE_CHUNK)
-  const { apiBase } = loadSettings()
-  for (const chunkOffset of offsets) {
-    const end = Math.min(chunkOffset + LARGE_CHUNK, file.size)
-    const chunk = file.slice(chunkOffset, end)
-    const bytes = new Uint8Array(await chunk.arrayBuffer())
-    const url = `${apiBase}${repoBase(namespace, repo)}/versions/${encodeURIComponent(versionId)}/chunks?offset=${chunkOffset}`
-    const res = await fetch(url, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/octet-stream' },
-      body: bytes,
-      signal,
-      credentials: 'same-origin',
-    })
-    if (!res.ok) {
-      const text = await res.text()
-      throw new Error(text || `Chunk upload failed (${res.status})`)
-    }
-    offset = end
-    chunksDone += 1
-    saveLargeUploadCheckpoint({
-      ...identity,
-      fileName: file.name,
-      nextOffset: offset,
-      updatedAt: Date.now(),
-    })
-    onProgress?.({
-      phase: 'chunks',
-      bytesSent: offset,
-      totalBytes: file.size,
-      chunksDone,
-      chunksTotal,
-    })
-  }
-
-  onProgress?.({
-    phase: 'complete',
-    bytesSent: file.size,
-    totalBytes: file.size,
-    chunksDone: numChunksForComplete,
-    chunksTotal,
-  })
-  await oxenFetch<StatusMessage>(
-    `${repoBase(namespace, repo)}/versions/${encodeURIComponent(versionId)}/complete`,
-    {
-      method: 'POST',
-      body: {
-        files: [
-          {
+    if (!shouldSkipVersionCreate(startOffset)) {
+      onProgress?.({
+        phase: 'create',
+        bytesSent: startOffset,
+        totalBytes: file.size,
+        chunksDone: Math.floor(startOffset / LARGE_CHUNK),
+        chunksTotal,
+      })
+      await oxenFetch<StatusMessage>(
+        `${repoBase(namespace, repo)}/versions/${encodeURIComponent(versionId)}/create`,
+        {
+          method: 'POST',
+          body: {
             hash: versionId,
             file_name: file.name,
+            size: file.size,
             dst_dir: dstDir || undefined,
-            num_chunks: numChunksForComplete,
           },
-        ],
-        workspace_id: workspaceId,
-      },
-      signal,
-    },
-  )
-  clearLargeUploadCheckpoint(identity)
+          signal,
+        },
+      )
+    } else {
+      // Resuming: keep existing server chunks. Re-create can reset the version
+      // directory and then /complete sees only the suffix (e.g. 38 != 96).
+      onProgress?.({
+        phase: 'chunks',
+        bytesSent: startOffset,
+        totalBytes: file.size,
+        chunksDone: Math.floor(startOffset / LARGE_CHUNK),
+        chunksTotal,
+      })
+    }
 
-  return {
-    versionId,
-    numChunks: numChunksForComplete,
-    ...(startOffset > 0 ? { resumedFromOffset: startOffset } : {}),
+    let offset = startOffset
+    let chunksDone = Math.floor(startOffset / LARGE_CHUNK)
+    const { apiBase } = loadSettings()
+    for (const chunkOffset of offsets) {
+      if (signal?.aborted) {
+        throw new DOMException('Upload aborted', 'AbortError')
+      }
+      const end = Math.min(chunkOffset + LARGE_CHUNK, file.size)
+      const chunk = file.slice(chunkOffset, end)
+      const bytes = new Uint8Array(await chunk.arrayBuffer())
+      const url = `${apiBase}${repoBase(namespace, repo)}/versions/${encodeURIComponent(versionId)}/chunks?offset=${chunkOffset}`
+      const res = await fetch(url, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: bytes,
+        signal,
+        credentials: 'same-origin',
+      })
+      if (!res.ok) {
+        const text = await res.text()
+        throw new Error(
+          formatUploadErrorMessage(text) ||
+            `Chunk upload failed (${res.status})`,
+        )
+      }
+      offset = end
+      chunksDone += 1
+      saveLargeUploadCheckpoint({
+        ...identity,
+        fileName: file.name,
+        nextOffset: offset,
+        updatedAt: Date.now(),
+      })
+      onProgress?.({
+        phase: 'chunks',
+        bytesSent: offset,
+        totalBytes: file.size,
+        chunksDone,
+        chunksTotal,
+      })
+    }
+
+    if (offset < file.size) {
+      throw new Error(
+        `Upload incomplete before complete: ${offset} of ${file.size} bytes sent`,
+      )
+    }
+
+    onProgress?.({
+      phase: 'complete',
+      bytesSent: file.size,
+      totalBytes: file.size,
+      chunksDone: numChunksForComplete,
+      chunksTotal,
+    })
+    await oxenFetch<StatusMessage>(
+      `${repoBase(namespace, repo)}/versions/${encodeURIComponent(versionId)}/complete`,
+      {
+        method: 'POST',
+        body: {
+          files: [
+            {
+              hash: versionId,
+              file_name: file.name,
+              dst_dir: dstDir || undefined,
+              num_chunks: numChunksForComplete,
+            },
+          ],
+          workspace_id: workspaceId,
+        },
+        signal,
+      },
+    )
+    clearLargeUploadCheckpoint(identity)
+
+    return {
+      versionId,
+      numChunks: numChunksForComplete,
+      ...(startOffset > 0 ? { resumedFromOffset: startOffset } : {}),
+    }
+  }
+
+  try {
+    return await run(resumeOffset)
+  } catch (err) {
+    if (
+      shouldRestartUploadFromZero(err, { resumedFromOffset: resumeOffset })
+    ) {
+      // Stale checkpoint / wiped version dir (complete → internal_server_error
+      // "No such file or directory"). Clear and re-upload from offset 0.
+      clearLargeUploadCheckpoint(identity)
+      return await run(0)
+    }
+    if (err instanceof OxenApiError) {
+      throw new OxenApiError(
+        formatUploadErrorMessage(err),
+        err.status,
+        err.body,
+      )
+    }
+    if (err instanceof Error && !(err.name === 'AbortError')) {
+      throw new Error(formatUploadErrorMessage(err))
+    }
+    throw err
   }
 }
 

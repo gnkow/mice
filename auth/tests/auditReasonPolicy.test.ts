@@ -14,14 +14,18 @@ await describe('mutationNeedsReason', async () => {
       'repo.create',
       'branch.create',
       'file.write', // new data / first write — create-exempt at the policy class level
+      'import.zip',
+      'workspace.merge', // lands staged workspace content; create-shaped like file.write
     ]) {
       assert.equal(mutationNeedsReason(action), false, action)
     }
     assert.deepEqual(createExemptActions(), [
       'branch.create',
       'file.write',
+      'import.zip',
       'namespace.create',
       'repo.create',
+      'workspace.merge',
     ])
   })
 
@@ -36,7 +40,6 @@ await describe('mutationNeedsReason', async () => {
       'merge',
       'commit.publish',
       'workspace.commit',
-      'workspace.merge',
       'privileged_settings',
       'revocation',
       'destructive',

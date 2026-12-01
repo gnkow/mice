@@ -47,6 +47,7 @@ const CREATE_ACTIONS = new Set([
   'branch.create',
   'file.write',
   'import.zip',
+  'workspace.merge',
 ])
 
 /** Update / delete / privileged / destructive / revocation — reason required. */
@@ -60,7 +61,6 @@ const REASON_REQUIRED_ACTIONS = new Set([
   'merge',
   'commit.publish',
   'workspace.commit',
-  'workspace.merge',
   'privileged_settings',
   'revocation',
   'destructive',

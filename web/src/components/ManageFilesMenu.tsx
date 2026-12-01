@@ -1,4 +1,4 @@
-import { Download as ActionDownload, Files as ActionFiles, FolderPlus as ActionFolderPlus, Import as ActionImport, Plus as ActionPlus, Upload as ActionUpload, X as ActionX } from 'lucide-react'
+import { ArchiveRestore as ActionArchiveRestore, Download as ActionDownload, Files as ActionFiles, FolderPlus as ActionFolderPlus, Import as ActionImport, Play as ActionResume, Plus as ActionPlus, Square as ActionStop, Upload as ActionUpload, X as ActionX } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import {
@@ -9,15 +9,31 @@ import {
   mergeWorkspace,
   triggerDownload,
   uploadFile,
+  uploadLargeFile,
   uploadLargeFileToBranch,
   UPLOAD_LARGE_THRESHOLD,
   uploadZipArchive,
   type LargeUploadProgress,
 } from '../lib/oxen/api'
 import { formatBytes } from '../lib/oxen/client'
+import { xxh128File } from '../lib/oxen/hash'
+import {
+  initialLargeUploadProgress,
+  largeUploadPercent,
+  largeUploadStatusText,
+  shouldResetUploadModalFields,
+} from '../lib/oxen/largeUploadProgress'
 import { joinPath } from '../lib/oxen/paths'
 import { OxenApiError } from '../lib/oxen/types'
+import {
+  formatUploadErrorMessage,
+  settleUploadAbort,
+} from '../lib/oxen/uploadControl'
+import { withTimeout } from '../lib/oxen/withTimeout'
 import { Modal } from './Modal'
+
+/** Workspace create should be quick; a hung proxy must not freeze the bar at 0%. */
+const WORKSPACE_CREATE_TIMEOUT_MS = 30_000
 
 type ModalKind = 'upload' | 'import' | 'export' | 'folder' | null
 
@@ -38,6 +54,21 @@ export function ManageFilesMenu({
 }: Props) {
   const detailsRef = useRef<HTMLDetailsElement>(null)
   const pendingDest = useRef<string | null>(null)
+  const uploadAbortRef = useRef<AbortController | null>(null)
+  /** Distinguishes Stop (pause + keep modal) from Cancel (abort + close). */
+  const uploadAbortIntentRef = useRef<'stop' | 'cancel' | null>(null)
+  /** Sync mirror of uploadPaused so abort catch sees Stop before React re-renders. */
+  const uploadPausedRef = useRef(false)
+  /**
+   * Bumped on every Upload/Resume start so a Stop'd task's late catch cannot
+   * treat a cleared intent as Cancel and close the modal over the new run.
+   */
+  const uploadGenerationRef = useRef(0)
+  /** Files retained across Stop — disabled inputs can drop FileList on submit. */
+  const uploadFilesRef = useRef<File[]>([])
+  /** True while an upload async body is running — blocks modal-init from wiping progress. */
+  const uploadInFlightRef = useRef(false)
+  const prevUploadModalRef = useRef<ModalKind>(null)
   const [searchParams, setSearchParams] = useSearchParams()
   const [modal, setModal] = useState<ModalKind>(null)
   const [busy, setBusy] = useState(false)
@@ -49,6 +80,8 @@ export function ManageFilesMenu({
   const [dstDir, setDstDir] = useState(path)
   const [progress, setProgress] = useState<LargeUploadProgress | null>(null)
   const [currentFile, setCurrentFile] = useState<string | null>(null)
+  /** True after Stop: modal stays open so the operator can Resume from checkpoint. */
+  const [uploadPaused, setUploadPaused] = useState(false)
 
   // Create folder
   const [folderName, setFolderName] = useState('')
@@ -80,13 +113,32 @@ export function ManageFilesMenu({
   }, [searchParams, setSearchParams])
 
   useEffect(() => {
-    if (!modal) return
+    if (!modal) {
+      prevUploadModalRef.current = null
+      return
+    }
+    // Only reset form fields when the modal newly opens — never mid-upload when
+    // `path` churns or the effect re-fires, or progress/currentFile vanish while busy.
+    const opened = prevUploadModalRef.current !== modal
+    prevUploadModalRef.current = modal
+    if (
+      !shouldResetUploadModalFields({
+        modalNewlyOpened: opened,
+        uploadInFlight: uploadInFlightRef.current,
+      })
+    ) {
+      return
+    }
     const dest = pendingDest.current ?? path
     pendingDest.current = null
     setError(null)
     setInfo(null)
     setProgress(null)
     setCurrentFile(null)
+    setUploadPaused(false)
+    uploadPausedRef.current = false
+    uploadAbortIntentRef.current = null
+    uploadFilesRef.current = []
     setExportPath(dest)
     setZipDir(dest)
     setDstDir(dest)
@@ -101,6 +153,58 @@ export function ManageFilesMenu({
   function close() {
     if (busy) return
     setModal(null)
+  }
+
+  function isAbortError(err: unknown): boolean {
+    return (
+      (typeof DOMException !== 'undefined' &&
+        err instanceof DOMException &&
+        err.name === 'AbortError') ||
+      (err instanceof Error && err.name === 'AbortError')
+    )
+  }
+
+  /** Cancel: abort in-flight work (if any) and close. Stop keeps the modal for Resume. */
+  function closeUpload() {
+    if (busy || uploadPausedRef.current) {
+      uploadAbortIntentRef.current = 'cancel'
+      uploadPausedRef.current = false
+      uploadAbortRef.current?.abort()
+      // Force UI unstick even if a hung fetch ignores AbortSignal.
+      uploadAbortRef.current = null
+      uploadInFlightRef.current = false
+      uploadFilesRef.current = []
+      setBusy(false)
+      setUploadPaused(false)
+      setProgress(null)
+      setCurrentFile(null)
+      setInfo(null)
+      setError(null)
+      setModal(null)
+      return
+    }
+    setUploadPaused(false)
+    uploadPausedRef.current = false
+    uploadFilesRef.current = []
+    setProgress(null)
+    setCurrentFile(null)
+    setInfo(null)
+    setModal(null)
+  }
+
+  function stopUpload() {
+    if (!busy) return
+    // Set pause markers BEFORE abort so the catch cannot race into Cancel
+    // when intent is briefly null (or Resume clears it after bumping gen).
+    uploadAbortIntentRef.current = 'stop'
+    uploadPausedRef.current = true
+    setUploadPaused(true)
+    setInfo('Upload stopped. Press Resume to continue from the last checkpoint.')
+    uploadAbortRef.current?.abort()
+    // Keep generation + files; only unstick busy. inFlight stays true until
+    // the task settles so modal-init cannot wipe the paused progress.
+    uploadAbortRef.current = null
+    setBusy(false)
   }
 
   async function run(action: () => Promise<void>) {
@@ -127,88 +231,209 @@ export function ManageFilesMenu({
     e.preventDefault()
     const form = e.currentTarget
     const input = form.elements.namedItem('file') as HTMLInputElement
-    const files = input.files ? Array.from(input.files) : []
+    const picked = input.files ? Array.from(input.files) : []
+    if (picked.length > 0) uploadFilesRef.current = picked
+    const files = uploadFilesRef.current
     if (files.length === 0) return
     const destRoot = dstDir.trim() || path
-    void run(async () => {
-      const results: string[] = []
-      const small = files.filter((f) => f.size < UPLOAD_LARGE_THRESHOLD)
-      const large = files.filter((f) => f.size >= UPLOAD_LARGE_THRESHOLD)
+    const small = files.filter((f) => f.size < UPLOAD_LARGE_THRESHOLD)
+    const large = files.filter((f) => f.size >= UPLOAD_LARGE_THRESHOLD)
+    // Invalidate any Stop'd task before clearing intent — otherwise its catch
+    // sees intent=null and closes the modal over this Resume.
+    const taskGen = ++uploadGenerationRef.current
+    const ac = new AbortController()
+    uploadAbortRef.current = ac
+    uploadAbortIntentRef.current = null
+    uploadPausedRef.current = false
+    uploadInFlightRef.current = true
+    setUploadPaused(false)
+    setBusy(true)
+    setError(null)
+    setInfo(null)
+    if (large[0]) {
+      setCurrentFile(large[0].name)
+      // Start on hash — that is the first real work; "Preparing" waits on the network.
+      const chunksTotal = Math.max(
+        1,
+        Math.ceil(large[0].size / UPLOAD_LARGE_THRESHOLD),
+      )
+      setProgress({
+        phase: 'hash',
+        bytesSent: 0,
+        totalBytes: large[0].size,
+        chunksDone: 0,
+        chunksTotal,
+      })
+    } else if (small[0]) {
+      setCurrentFile(small[0].name)
+      setProgress(null)
+    }
+    const uploadTask = (async () => {
+      const { signal } = ac
+      try {
+        // Let React commit Stop + 0% bar before hashing / network.
+        await new Promise<void>((resolve) => setTimeout(resolve, 0))
+        if (signal.aborted) {
+          throw new DOMException('Upload aborted', 'AbortError')
+        }
+        const results: string[] = []
 
-      for (const file of small) {
-        setCurrentFile(file.name)
-        setProgress(null)
-        const dest = joinPath(destRoot, file.name)
-        await uploadFile(
-          namespace,
-          repo,
-          branch,
-          dest,
-          file,
-          uploadMessage.trim() || `Add ${file.name}`,
-        )
-        results.push(`${file.name} (${formatBytes(file.size)})`)
-      }
+        for (const file of small) {
+          setCurrentFile(file.name)
+          setProgress(null)
+          const dest = joinPath(destRoot, file.name)
+          await uploadFile(
+            namespace,
+            repo,
+            branch,
+            dest,
+            file,
+            uploadMessage.trim() || `Add ${file.name}`,
+            signal,
+          )
+          results.push(`${file.name} (${formatBytes(file.size)})`)
+        }
 
-      if (large.length > 0) {
-        // Oxen version complete only stores the blob unless staged into a workspace;
-        // one ephemeral workspace + one merge lands every large file on the branch.
-        const created = await createWorkspace(
-          namespace,
-          repo,
-          branch,
-          `mice-upload-${Date.now().toString(36)}`,
-        )
-        const workspaceId = created.workspace.id
-        try {
+        if (large.length > 0) {
+          // Hash locally first so the bar moves immediately — do not wait on workspace
+          // create (a hung POST previously left the UI at 0% forever).
+          const prepared: { file: File; versionId: string }[] = []
           for (const file of large) {
             setCurrentFile(file.name)
-            const result = await uploadLargeFileToBranch(
+            const chunksTotal = Math.max(
+              1,
+              Math.ceil(file.size / UPLOAD_LARGE_THRESHOLD),
+            )
+            setProgress({
+              phase: 'hash',
+              bytesSent: 0,
+              totalBytes: file.size,
+              chunksDone: 0,
+              chunksTotal,
+            })
+            const versionId = await xxh128File(
+              file,
+              (bytesRead, totalBytes) => {
+                setProgress({
+                  phase: 'hash',
+                  bytesSent: bytesRead,
+                  totalBytes,
+                  chunksDone: 0,
+                  chunksTotal,
+                })
+              },
+              signal,
+            )
+            prepared.push({ file, versionId })
+          }
+
+          setCurrentFile(large[0].name)
+          setProgress(initialLargeUploadProgress(large[0].size, UPLOAD_LARGE_THRESHOLD))
+          const created = await withTimeout(
+            createWorkspace(
               namespace,
               repo,
               branch,
-              file,
-              {
+              `mice-upload-${Date.now().toString(36)}`,
+              signal,
+            ),
+            WORKSPACE_CREATE_TIMEOUT_MS,
+            'Creating upload workspace timed out. Check the branch exists and try again.',
+          )
+          const workspaceId = created.workspace.id
+          try {
+            for (const { file, versionId } of prepared) {
+              setCurrentFile(file.name)
+              const result = await uploadLargeFile(namespace, repo, file, {
                 dstDir: destRoot,
                 workspaceId,
+                versionId,
                 onProgress: setProgress,
-              },
+                signal,
+              })
+              const resumeNote =
+                result.resumedFromOffset && result.resumedFromOffset > 0
+                  ? `, resumed from ${formatBytes(result.resumedFromOffset)}`
+                  : ''
+              results.push(
+                `${file.name} (chunked, ${formatBytes(file.size)}, ${result.numChunks} chunks${resumeNote})`,
+              )
+            }
+            setProgress({
+              phase: 'commit',
+              bytesSent: large.reduce((n, f) => n + f.size, 0),
+              totalBytes: large.reduce((n, f) => n + f.size, 0),
+              chunksDone: 0,
+              chunksTotal: 0,
+            })
+            const names = large.map((f) => f.name).join(', ')
+            await mergeWorkspace(
+              namespace,
+              repo,
+              workspaceId,
+              branch,
+              uploadMessage.trim() ||
+                (large.length === 1 ? `Add ${large[0].name}` : `Add ${names}`),
+              signal,
             )
-            const resumeNote =
-              result.resumedFromOffset && result.resumedFromOffset > 0
-                ? `, resumed from ${formatBytes(result.resumedFromOffset)}`
-                : ''
-            results.push(
-              `${file.name} (chunked, ${formatBytes(file.size)}, ${result.numChunks} chunks${resumeNote})`,
-            )
+          } finally {
+            // Cleanup without the aborted signal so Stop/Cancel still delete the ephemeral workspace.
+            await deleteWorkspace(namespace, repo, workspaceId).catch(() => undefined)
           }
-          setProgress({
-            phase: 'commit',
-            bytesSent: large.reduce((n, f) => n + f.size, 0),
-            totalBytes: large.reduce((n, f) => n + f.size, 0),
-            chunksDone: 0,
-            chunksTotal: 0,
+        }
+
+        setCurrentFile(null)
+        setProgress(null)
+        setUploadPaused(false)
+        uploadPausedRef.current = false
+        uploadFilesRef.current = []
+        setInfo(`Uploaded ${results.length} file(s):\n${results.join('\n')}`)
+        form.reset()
+        setModal(null)
+        onDone?.()
+      } catch (err) {
+        if (ac.signal.aborted || isAbortError(err)) {
+          const action = settleUploadAbort({
+            taskGen,
+            currentGen: uploadGenerationRef.current,
+            intent: uploadAbortIntentRef.current,
+            alreadyPaused: uploadPausedRef.current,
           })
-          const names = large.map((f) => f.name).join(', ')
-          await mergeWorkspace(
-            namespace,
-            repo,
-            workspaceId,
-            branch,
-            uploadMessage.trim() ||
-              (large.length === 1 ? `Add ${large[0].name}` : `Add ${names}`),
-          )
-        } finally {
-          await deleteWorkspace(namespace, repo, workspaceId).catch(() => undefined)
+          if (action === 'ignore') return
+          uploadAbortIntentRef.current = null
+          setError(null)
+          if (action === 'pause') {
+            uploadPausedRef.current = true
+            setUploadPaused(true)
+            setInfo(
+              'Upload stopped. Press Resume to continue from the last checkpoint.',
+            )
+            return
+          }
+          uploadPausedRef.current = false
+          uploadFilesRef.current = []
+          setInfo(null)
+          setProgress(null)
+          setCurrentFile(null)
+          setUploadPaused(false)
+          setModal(null)
+          return
+        }
+        if (isStaleTask()) return
+        setError(formatUploadErrorMessage(err) || 'Action failed')
+      } finally {
+        if (!isStaleTask()) {
+          uploadAbortRef.current = null
+          uploadInFlightRef.current = false
+          setBusy(false)
         }
       }
 
-      setCurrentFile(null)
-      setProgress(null)
-      setInfo(`Uploaded ${results.length} file(s):\n${results.join('\n')}`)
-      form.reset()
-      setModal(null)
-    })
+      function isStaleTask() {
+        return taskGen !== uploadGenerationRef.current
+      }
+    })()
+    void uploadTask
   }
 
   function onCreateFolder(e: FormEvent) {
@@ -233,16 +458,35 @@ export function ManageFilesMenu({
     const input = form.elements.namedItem('file') as HTMLInputElement
     const file = input.files?.[0]
     if (!file) return
+    const submitter = (e.nativeEvent as SubmitEvent).submitter as
+      | HTMLButtonElement
+      | null
+    const mode = submitter?.value === 'upload' ? 'upload' : 'unpack'
+    const destRoot = zipDir.trim() || path
     void run(async () => {
-      const res = await uploadZipArchive(
-        namespace,
-        repo,
-        branch,
-        zipDir.trim(),
-        file,
-        importMessage.trim() || `Unpack ${file.name}`,
-      )
-      setInfo(`Zip unpacked → commit ${res.commit.id.slice(0, 8)}`)
+      if (mode === 'upload') {
+        const dest = joinPath(destRoot, file.name)
+        const message = importMessage.trim() || `Add ${file.name}`
+        if (file.size >= UPLOAD_LARGE_THRESHOLD) {
+          await uploadLargeFileToBranch(namespace, repo, branch, file, {
+            dstDir: destRoot,
+            message,
+          })
+        } else {
+          await uploadFile(namespace, repo, branch, dest, file, message)
+        }
+        setInfo(`Uploaded ${file.name} → ${dest || file.name}`)
+      } else {
+        const res = await uploadZipArchive(
+          namespace,
+          repo,
+          branch,
+          destRoot,
+          file,
+          importMessage.trim() || `Unpack ${file.name}`,
+        )
+        setInfo(`Zip unpacked → commit ${res.commit.id.slice(0, 8)}`)
+      }
       form.reset()
       setModal(null)
     })
@@ -261,10 +505,15 @@ export function ManageFilesMenu({
     })
   }
 
-  const pct =
-    progress && progress.totalBytes > 0
-      ? Math.round((progress.bytesSent / progress.totalBytes) * 100)
-      : 0
+  const pct = largeUploadPercent(progress)
+  const statusText =
+    busy || uploadPaused
+      ? largeUploadStatusText({
+          paused: uploadPaused,
+          fileName: currentFile,
+          phase: progress?.phase,
+        })
+      : null
 
   return (
     <>
@@ -287,7 +536,7 @@ export function ManageFilesMenu({
       </details>
 
       {modal === 'upload' && (
-        <Modal title="Upload" onClose={close} wide>
+        <Modal title="Upload" onClose={closeUpload} wide>
           <p className="muted small">
             Files under {formatBytes(UPLOAD_LARGE_THRESHOLD)} use a direct
             commit upload; larger files are chunked, staged, then committed to
@@ -297,7 +546,13 @@ export function ManageFilesMenu({
           <form className="form" onSubmit={onUpload}>
             <label>
               File(s)
-              <input name="file" type="file" multiple required disabled={busy} />
+              <input
+                name="file"
+                type="file"
+                multiple
+                required
+                disabled={busy || uploadPaused}
+              />
             </label>
             <label>
               Destination directory
@@ -305,7 +560,7 @@ export function ManageFilesMenu({
                 value={dstDir}
                 onChange={(e) => setDstDir(e.target.value)}
                 placeholder={path || '/'}
-                disabled={busy}
+                disabled={busy || uploadPaused}
               />
             </label>
             <label>
@@ -317,22 +572,24 @@ export function ManageFilesMenu({
                 disabled={busy}
               />
             </label>
-            {busy && currentFile && (
-              <p className="muted small">
-                Uploading <strong>{currentFile}</strong>
-                {progress ? ` · ${progress.phase}` : ''}
+            {statusText && (
+              <p className="muted small" data-testid="upload-status">
+                {statusText}
               </p>
             )}
-            {progress && (
-              <div className="muted small">
-                {progress.phase === 'chunks' && (
+            {(busy || uploadPaused) && (
+              <div className="muted small" data-testid="upload-progress">
+                {progress?.phase === 'chunks' && (
                   <p>
                     Chunk {progress.chunksDone}/{progress.chunksTotal}
                   </p>
                 )}
                 <p>
-                  {formatBytes(progress.bytesSent)} /{' '}
-                  {formatBytes(progress.totalBytes)} ({pct}%)
+                  {progress
+                    ? `${formatBytes(progress.bytesSent)} / ${formatBytes(progress.totalBytes)} (${pct}%)${
+                        progress.phase === 'hash' ? ' hashed' : ''
+                      }`
+                    : 'Starting…'}
                 </p>
                 <div
                   className="upload-bar"
@@ -340,25 +597,36 @@ export function ManageFilesMenu({
                   aria-valuenow={pct}
                   aria-valuemin={0}
                   aria-valuemax={100}
+                  aria-label={statusText ?? 'Upload progress'}
                 >
                   <div style={{ width: `${pct}%` }} />
                 </div>
               </div>
             )}
             <div className="modal-actions btn-row">
-              <button
-                type="button"
-                className="btn ghost"
-                onClick={close}
-                disabled={busy}
-              >
-                <ActionX size={14} aria-hidden="true" className="button-label-icon" />Cancel
+              <button type="button" className="btn ghost" onClick={closeUpload}>
+                <ActionX size={14} aria-hidden="true" className="button-label-icon" />
+                Cancel
               </button>
-              <button className="btn" type="submit" disabled={busy}>
-                <ActionUpload size={14} aria-hidden="true" className="button-label-icon" />{busy ? 'Uploading…' : 'Upload'}
-              </button>
+              {busy ? (
+                <button type="button" className="btn" onClick={stopUpload}>
+                  <ActionStop size={14} aria-hidden="true" className="button-label-icon" />
+                  Stop
+                </button>
+              ) : uploadPaused ? (
+                <button className="btn" type="submit">
+                  <ActionResume size={14} aria-hidden="true" className="button-label-icon" />
+                  Resume
+                </button>
+              ) : (
+                <button className="btn" type="submit">
+                  <ActionUpload size={14} aria-hidden="true" className="button-label-icon" />
+                  Upload
+                </button>
+              )}
             </div>
           </form>
+          {uploadPaused && info && <p className="muted small">{info}</p>}
           {error && <p className="error">{error}</p>}
         </Modal>
       )}
@@ -411,19 +679,9 @@ export function ManageFilesMenu({
       {modal === 'import' && (
         <Modal title="Import zip archive" onClose={close} wide>
           <p className="muted small">
-            URL import is disabled until allowlist and provenance controls
-            exist. Unpack a zip onto this branch instead.
+            Upload keeps the zip as a file; Unpack expands it onto this branch.
           </p>
           <form className="form" onSubmit={onImportZip}>
-            <label>
-              Destination directory
-              <input
-                value={zipDir}
-                onChange={(e) => setZipDir(e.target.value)}
-                placeholder="empty = branch root"
-                disabled={busy}
-              />
-            </label>
             <label>
               Zip file
               <input
@@ -435,11 +693,20 @@ export function ManageFilesMenu({
               />
             </label>
             <label>
+              Destination directory
+              <input
+                value={zipDir}
+                onChange={(e) => setZipDir(e.target.value)}
+                placeholder="empty = branch root"
+                disabled={busy}
+              />
+            </label>
+            <label>
               Commit message
               <input
                 value={importMessage}
                 onChange={(e) => setImportMessage(e.target.value)}
-                placeholder="Unpack archive"
+                placeholder="Add or unpack archive"
                 disabled={busy}
               />
             </label>
@@ -452,8 +719,25 @@ export function ManageFilesMenu({
               >
                 <ActionX size={14} aria-hidden="true" className="button-label-icon" />Cancel
               </button>
-              <button className="btn" type="submit" disabled={busy}>
-                <ActionUpload size={14} aria-hidden="true" className="button-label-icon" />{busy ? 'Unpacking…' : 'Upload & unpack'}
+              <button
+                className="btn ghost"
+                type="submit"
+                name="mode"
+                value="upload"
+                disabled={busy}
+              >
+                <ActionUpload size={14} aria-hidden="true" className="button-label-icon" />
+                {busy ? 'Working…' : 'Upload'}
+              </button>
+              <button
+                className="btn"
+                type="submit"
+                name="mode"
+                value="unpack"
+                disabled={busy}
+              >
+                <ActionArchiveRestore size={14} aria-hidden="true" className="button-label-icon" />
+                {busy ? 'Working…' : 'Unpack'}
               </button>
             </div>
           </form>
