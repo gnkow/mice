@@ -54,6 +54,8 @@ export const REPO_FINE_PERMISSIONS = [
   'job_complete',
   'lineage_read',
   'lineage_rebuild',
+  /** Bulk archive download; not implied by custom Read base (#164). */
+  'export',
 ] as const
 
 export type InstancePermission = (typeof INSTANCE_PERMISSIONS)[number]

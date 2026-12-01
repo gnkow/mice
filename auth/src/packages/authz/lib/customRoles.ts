@@ -60,6 +60,7 @@ export const ALL_REPO_FINE_PERMISSIONS: RepoFinePermission[] = [
   'job_complete',
   'lineage_read',
   'lineage_rebuild',
+  'export',
 ]
 
 /** Minimum predefined role that already implies each fine permission. */
@@ -79,6 +80,9 @@ export const REPO_FINE_IMPLIED_MIN: Record<RepoFinePermission, RepoRole> = {
   job_complete: 'write',
   lineage_read: 'read',
   lineage_rebuild: 'admin',
+  // Admin so custom Read/Write/Maintain can still opt in; predefined Read+ uses
+  // the export action floor instead of this implication (#164).
+  export: 'admin',
 }
 
 function validateNsPerms(
@@ -610,6 +614,7 @@ export function finePermissionForAction(
   }
   if (action === 'lineage.read') return 'lineage_read'
   if (action === 'lineage.rebuild') return 'lineage_rebuild'
+  if (action === 'export') return 'export'
   if (action === 'repo.create') return null // namespace-gated
   if (m === 'GET' || m === 'HEAD') return 'contents_read'
   if (m !== 'GET' && m !== 'HEAD') return 'other_mutate'

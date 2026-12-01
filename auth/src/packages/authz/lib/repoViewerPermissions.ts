@@ -23,6 +23,8 @@ export type RepoViewerPermissions = {
   viewSignedRecord: boolean
   /** Tip-changing file ops (upload/rename/move/copy/delete) need write collaborator. */
   contentsWrite: boolean
+  /** Bulk archive download (`export` action); default with Read, withholdable (#164). */
+  exportArchive: boolean
   /** Explicit Approver seat (user or group); not implied by write/maintain/Owner. */
   isApprover: boolean
 }
@@ -46,6 +48,10 @@ export async function decideRepoViewerPermissions(
   if (!read.ok && !administer) return { ok: false, status: 403 }
 
   const write = await hasRepoPermission(user, ns, repo, 'write')
+  const canExport = await hasRepoPermission(user, ns, repo, 'read', {
+    method: 'GET',
+    action: 'export',
+  })
   const [manageCollaborators, manageApprovers, editMetadata, approver, nsRole] =
     await Promise.all([
       decideManageRepoCollaborators(user, ns, repo),
@@ -68,6 +74,7 @@ export async function decideRepoViewerPermissions(
       // Readers may open signed-record / approvers / metadata views; mutate chrome is separate.
       viewSignedRecord: true,
       contentsWrite: write.ok && !write.bypass,
+      exportArchive: canExport.ok,
       isApprover: approver.allow,
     },
   }

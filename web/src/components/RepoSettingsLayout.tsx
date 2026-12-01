@@ -141,6 +141,7 @@ export function RepoSettingsLayout() {
                 deleteRepository: false,
                 viewSignedRecord: false,
                 contentsWrite: false,
+                exportArchive: false,
                 isApprover: false,
               },
             } satisfies RepoSettingsOutletContext

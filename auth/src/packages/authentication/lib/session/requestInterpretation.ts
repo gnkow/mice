@@ -174,6 +174,21 @@ export function classifyPath(method: string, pathname: string): PathClassificati
       }
     }
 
+    // Bulk archive export: GET …/export/download/{resource…} — separate export action (#164).
+    if (rest[0] === 'export' && rest[1] === 'download' && isRead) {
+      const branch = rest[2] ? safeDecode(rest[2]) : undefined
+      const filePath = rest.slice(3).map(safeDecode).join('/')
+      return {
+        action: 'export',
+        ...scoped,
+        recognized: true,
+        detail: {
+          ...(branch ? { branch } : {}),
+          ...(filePath ? { path: filePath } : {}),
+        },
+      }
+    }
+
     // Zip archive import: POST …/import/upload/{branch}/{dest…} — Write floor (#163).
     if (rest[0] === 'import' && rest[1] === 'upload' && !isRead) {
       const branch = rest[2] ? safeDecode(rest[2]) : undefined

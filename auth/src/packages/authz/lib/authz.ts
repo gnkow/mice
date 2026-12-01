@@ -8,7 +8,14 @@ import {
 import { interpretRequest } from '../../authentication/session.js'
 import { isScopedCredential } from '../../authentication/principal.js'
 import type { SessionUser } from '../../authentication/principal.js'
-import { customRepoRoleIdsForUser, getRepoCollaboratorRole, getRepoCollaboratorRoleFromGroups } from './authzCollaboratorStore.js'
+import {
+  customRepoRoleIdsForUser,
+  getRepoCollaboratorRole,
+  getRepoCollaboratorRoleFromGroups,
+  getRepoCollaboratorRoleRef,
+} from './authzCollaboratorStore.js'
+import { exportAllowedBySeats } from './exportAuthz.js'
+import * as authzRepo from './authzRepository.js'
 import { hasCompletedTraining, isInstanceAdmin } from './authzInstanceStore.js'
 import { runPrincipalBootstrap } from './principalBootstrap.js'
 import { hasNamespaceCapability, namespacesWithCapability, resolveNamespaceRole } from './authzMembershipStore.js'
@@ -18,6 +25,7 @@ import { userCanSeeNamespace } from './authzVisibility.js'
 import { getUserRole, hasPermission, listRbacUsers } from './rbacStore.js'
 import type { InstancePermission as RbacPermission } from './rbacCatalog.js'
 import {
+  isPredefinedRepoRole,
   maxRepoRole,
   REPO_ROLE_RANK,
   roleAtLeast,
@@ -143,6 +151,27 @@ function capByCliScopes(
   return REPO_ROLE_RANK[role] <= REPO_ROLE_RANK[max] ? role : max
 }
 
+/** True when a predefined (not custom) collaborator seat is at least `need`. */
+async function hasPredefinedRepoRoleAtLeast(
+  user: SessionUser,
+  ns: string,
+  repo: string,
+  need: RepoRole,
+): Promise<boolean> {
+  const direct = await getRepoCollaboratorRoleRef(ns, repo, user)
+  if (direct && isPredefinedRepoRole(direct) && roleAtLeast(direct, need)) {
+    return true
+  }
+  for (const row of await authzRepo.groupCollaboratorRoles(
+    ns,
+    repo,
+    authzRepo.sessionGroups(user),
+  )) {
+    if (isPredefinedRepoRole(row.role) && roleAtLeast(row.role, need)) return true
+  }
+  return false
+}
+
 export async function hasRepoPermission(
   user: SessionUser,
   ns: string,
@@ -153,15 +182,28 @@ export async function hasRepoPermission(
   const subject = need === 'admin' ? await withDirectoryGroups(user) : user
   let effective = await effectiveRepoRole(subject, ns, repo)
   effective = capByCliScopes(user, ns, repo, effective)
-  if (roleAtLeast(effective, need)) {
-    return { ok: true, effective, bypass: false }
-  }
-  if (
-    opts?.method &&
-    opts?.action &&
+  const fineOk =
+    Boolean(opts?.method && opts?.action) &&
     !isScopedCredential(user) &&
-    await hasFineRepoPermission(subject, ns, repo, opts.method, opts.action)
-  ) {
+    (await hasFineRepoPermission(subject, ns, repo, opts!.method!, opts!.action!))
+
+  if (roleAtLeast(effective, need)) {
+    if (opts?.action === 'export') {
+      // Withholdable: predefined Read+ implies export; custom base alone does not (#164).
+      const allowed = exportAllowedBySeats({
+        hasPredefinedReadOrAbove: await hasPredefinedRepoRoleAtLeast(
+          subject,
+          ns,
+          repo,
+          'read',
+        ),
+        customRolesGrantExport: fineOk,
+      })
+      if (allowed) return { ok: true, effective, bypass: false }
+    } else {
+      return { ok: true, effective, bypass: false }
+    }
+  } else if (fineOk) {
     return { ok: true, effective, bypass: false }
   }
   // Universal read: Auditor (or custom grant of repo:bypass_acl). Never for PATs.

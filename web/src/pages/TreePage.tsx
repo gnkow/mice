@@ -444,7 +444,10 @@ export function TreePage() {
   const canEditMetadata =
     repoPerms.kind === 'ok' && repoPerms.data.editMetadata === true
   const canManageFiles = canWriteContents && !onValidatedBranch && !onCommitRef
+  const canExportArchive =
+    repoPerms.kind === 'ok' && repoPerms.data.exportArchive === true
   const canMutatePaths = canManageFiles
+  const showManageFiles = canManageFiles || canExportArchive
 
   /** Files removed in the viewed revision (vs its parent) in this directory. */
   const deletedHint = useAsync(
@@ -585,12 +588,14 @@ export function TreePage() {
               <ActionTags size={14} aria-hidden="true" className="button-label-icon" />Metadata
             </button>
           )}
-          {canManageFiles ? (
+          {showManageFiles ? (
             <ManageFilesMenu
               namespace={namespace}
               repo={repo}
               branch={writeBranch}
               path={path}
+              canWrite={canManageFiles}
+              canExport={canExportArchive}
               onDone={() => {
                 listing.reload()
                 repoDetail.reload()

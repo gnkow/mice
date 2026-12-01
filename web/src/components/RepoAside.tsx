@@ -267,8 +267,8 @@ export function RepoAside() {
         )}
         {contributors.length > 0 && contributors.length < 2 && (
           <p className="muted small hub-aside-invite">
-            Life is more fun with friends! Invite people via your oxen-server
-            access controls.
+            Invite teammates via your oxen-server access controls to
+            collaborate.
           </p>
         )}
       </section>

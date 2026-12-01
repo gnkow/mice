@@ -1,8 +1,10 @@
 import { ArchiveRestore as ActionArchiveRestore, Download as ActionDownload, Import as ActionImport, Pencil as ActionPencil, Upload as ActionUpload } from 'lucide-react'
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { Breadcrumbs, repoCrumbs } from '../components/Breadcrumbs'
+import { RepoDirPicker } from '../components/RepoDirPicker'
 import { useAsync } from '../hooks/useAsync'
+import { fetchRepoPermissions } from '../lib/authzApi'
 import {
   downloadVersionsTarball,
   exportZip,
@@ -23,8 +25,22 @@ export function ImportExportPage() {
     (signal) => listBranches(namespace, repo, signal),
     [namespace, repo],
   )
+  const repoPerms = useAsync(
+    (signal) => fetchRepoPermissions(namespace, repo, signal),
+    [namespace, repo],
+  )
+  const canExport =
+    repoPerms.kind === 'ok' && repoPerms.data.exportArchive === true
+  const canWrite =
+    repoPerms.kind === 'ok' && repoPerms.data.contentsWrite === true
 
   const [tab, setTab] = useState<'export' | 'import'>('export')
+
+  useEffect(() => {
+    if (repoPerms.kind !== 'ok') return
+    if (tab === 'export' && !canExport && canWrite) setTab('import')
+    if (tab === 'import' && !canWrite && canExport) setTab('export')
+  }, [repoPerms.kind, canExport, canWrite, tab])
   const [branch, setBranch] = useState(params.get('branch') || 'main')
   const [exportPath, setExportPath] = useState(params.get('path') || '')
   const [zipDir, setZipDir] = useState('')
@@ -184,39 +200,51 @@ export function ImportExportPage() {
       </div>
 
       <div className="tab-bar" role="tablist">
-        <button
-          type="button"
-          role="tab"
-          className={tab === 'export' ? 'active' : ''}
-          aria-selected={tab === 'export'}
-          onClick={() => setTab('export')}
-        >
-          <ActionDownload size={14} aria-hidden="true" className="button-label-icon" />Export
-        </button>
-        <button
-          type="button"
-          role="tab"
-          className={tab === 'import' ? 'active' : ''}
-          aria-selected={tab === 'import'}
-          onClick={() => setTab('import')}
-        >
-          <ActionImport size={14} aria-hidden="true" className="button-label-icon" />Import
-        </button>
+        {canExport ? (
+          <button
+            type="button"
+            role="tab"
+            className={tab === 'export' ? 'active' : ''}
+            aria-selected={tab === 'export'}
+            onClick={() => setTab('export')}
+          >
+            <ActionDownload size={14} aria-hidden="true" className="button-label-icon" />Export
+          </button>
+        ) : null}
+        {canWrite ? (
+          <button
+            type="button"
+            role="tab"
+            className={tab === 'import' ? 'active' : ''}
+            aria-selected={tab === 'import'}
+            onClick={() => setTab('import')}
+          >
+            <ActionImport size={14} aria-hidden="true" className="button-label-icon" />Import
+          </button>
+        ) : null}
       </div>
 
-      {tab === 'export' && (
+      {repoPerms.kind === 'ok' && !canExport && !canWrite ? (
+        <p className="muted">
+          You do not have permission to export or import in this repository.
+        </p>
+      ) : null}
+
+      {tab === 'export' && canExport && (
         <>
           <section className="panel">
             <h2 className="section-label">Export zip</h2>
             <form className="form" onSubmit={onExport}>
-              <label>
-                Path (empty = whole branch)
-                <input
-                  value={exportPath}
-                  onChange={(e) => setExportPath(e.target.value)}
-                  placeholder="data"
-                />
-              </label>
+              <RepoDirPicker
+                namespace={namespace}
+                repo={repo}
+                branch={branch}
+                value={exportPath}
+                onChange={setExportPath}
+                placeholder="data"
+                mode="export"
+                disabled={busy}
+              />
               <button className="btn" type="submit" disabled={busy}>
                 <ActionDownload size={14} aria-hidden="true" className="button-label-icon" />Download zip
               </button>
@@ -251,7 +279,7 @@ export function ImportExportPage() {
         </>
       )}
 
-      {tab === 'import' && (
+      {tab === 'import' && canWrite && (
         <>
           <section className="panel">
             <h2 className="section-label">Upload zip archive</h2>
@@ -268,14 +296,17 @@ export function ImportExportPage() {
                   required
                 />
               </label>
-              <label>
-                Destination directory
-                <input
-                  value={zipDir}
-                  onChange={(e) => setZipDir(e.target.value)}
-                  placeholder="empty = branch root"
-                />
-              </label>
+              <RepoDirPicker
+                namespace={namespace}
+                repo={repo}
+                branch={branch}
+                value={zipDir}
+                onChange={setZipDir}
+                label="Destination directory"
+                placeholder="data"
+                mode="import"
+                disabled={busy}
+              />
               {messageField}
               <div className="btn-row">
                 <button

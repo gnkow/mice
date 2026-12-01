@@ -897,6 +897,7 @@ await describe('custom roles CRUD and capabilities', async () => {
     assert.equal(finePermissionForAction('GET', 'lineage.read'), 'lineage_read')
     assert.equal(finePermissionForAction('GET', 'job.read'), 'job_read')
     assert.equal(finePermissionForAction('POST', 'lineage.rebuild'), 'lineage_rebuild')
+    assert.equal(finePermissionForAction('GET', 'export'), 'export')
     assert.equal(finePermissionForAction('PATCH', 'mystery'), 'other_mutate')
   })
 })

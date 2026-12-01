@@ -14,7 +14,10 @@ describe('authz contract', () => {
   })
 
   it('web copy is byte-identical to the server contract (run scripts/sync-authz-contract.mjs)', () => {
-    const src = readFileSync(`${repoRoot}auth/src/authzContract.ts`, 'utf8')
+    const src = readFileSync(
+      `${repoRoot}auth/src/packages/authz/lib/authzContract.ts`,
+      'utf8',
+    )
     const web = readFileSync(`${repoRoot}web/src/lib/authzContract.ts`, 'utf8')
     assert.equal(web, src)
   })

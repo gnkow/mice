@@ -18,6 +18,8 @@ export const ACTION_MIN_ROLE: Record<string, RepoRole> = {
   'repo.create': 'write',
   push: 'write',
   'versions.query': 'read',
+  // Bulk archive download — default with Read; withholdable via custom roles (#164).
+  export: 'read',
   // Recognized so the proxy can refuse with url_import_disabled (not unsupported).
   'import.url': 'write',
   // Zip archive unpack into a branch tip (#163).

@@ -466,6 +466,8 @@ export type RepoViewerPermissions = {
   viewSignedRecord: boolean
   /** Tip-changing file ops (upload/rename/move/copy/delete). */
   contentsWrite: boolean
+  /** Bulk archive download; default with Read (#164). */
+  exportArchive: boolean
   /** Explicit Approver seat; gates Approve/Reject chrome. */
   isApprover: boolean
 }
@@ -479,6 +481,7 @@ const NO_REPO_PERMISSIONS: RepoViewerPermissions = {
   deleteRepository: false,
   viewSignedRecord: false,
   contentsWrite: false,
+  exportArchive: false,
   isApprover: false,
 }
 

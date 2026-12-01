@@ -1,4 +1,4 @@
-// GENERATED from auth/src/authzContract.ts by scripts/sync-authz-contract.mjs. Do not edit.
+// GENERATED from auth/src/packages/authz/lib/authzContract.ts by scripts/sync-authz-contract.mjs. Do not edit.
 // Authz contract: single source of truth for names shared by auth, web and the CLI.
 // Edit only auth/src/authzContract.ts, then run `node scripts/sync-authz-contract.mjs`
 // to refresh web/src/lib/authzContract.ts and cli/lib/authzContract.mjs (drift is a test failure).
@@ -48,6 +48,8 @@ export const REPO_FINE_PERMISSIONS = [
     'job_complete',
     'lineage_read',
     'lineage_rebuild',
+    /** Bulk archive download; not implied by custom Read base (#164). */
+    'export',
 ];
 export function isInstancePermission(v) {
     return typeof v === 'string' && INSTANCE_PERMISSIONS.includes(v);

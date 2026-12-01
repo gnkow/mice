@@ -70,8 +70,9 @@ Minimum roles below are collaborator floors (`hasRepoPermission`), except lifecy
 | `POST /api/repos/:ns/:repo/versions/**` | POST | `commit.upload` | `push` | write | Version push transport |
 | `POST /api/repos/:ns/:repo/import/upload/**` | POST | `import.zip` | `import.zip` | write | Zip archive unpack onto a branch tip |
 | `POST /api/repos/:ns/:repo/import/**` (not `import/upload`) | POST | `import.url` | `import.url` | write | URL import — BFF refuses with `url_import_disabled` |
+| `GET /api/repos/:ns/:repo/export/download/**` | GET | `export` | `export` | read | Bulk archive download — default with Read; withholdable on custom roles |
 
-**Note**: `authzActionForPath` remaps transport paths for authorization. Uploads audit as `commit.upload`; `…/complete` audits as `commit.publish`. Both authorize as `push` (write). Zip import authorizes at Write. URL import is classified then refused (`403`, `url_import_disabled`) for every role. Unknown mutating paths are **rejected** (not audited as a catch-all operation).
+**Note**: `authzActionForPath` remaps transport paths for authorization. Uploads audit as `commit.upload`; `…/complete` audits as `commit.publish`. Both authorize as `push` (write). Zip import authorizes at Write. URL import is classified then refused (`403`, `url_import_disabled`) for every role. Export is a separate action (default with Read; custom Read without the `export` fine is refused). Unknown mutating paths are **rejected** (not audited as a catch-all operation).
 
 ## Action Minimum Roles
 
@@ -90,6 +91,7 @@ The `ACTION_MIN_ROLE` table in `authzPathMap.ts` defines the minimum repo role p
 | `repo.create` | write |
 | `push` | write |
 | `versions.query` | read |
+| `export` | read |
 | `import.url` | write |
 | `import.zip` | write |
 | `workspace.*` | write (prefix match via `ACTION_PREFIX_MIN_ROLE`) |

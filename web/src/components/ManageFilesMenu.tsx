@@ -31,6 +31,7 @@ import {
 } from '../lib/oxen/uploadControl'
 import { withTimeout } from '../lib/oxen/withTimeout'
 import { Modal } from './Modal'
+import { RepoDirPicker } from './RepoDirPicker'
 
 /** Workspace create should be quick; a hung proxy must not freeze the bar at 0%. */
 const WORKSPACE_CREATE_TIMEOUT_MS = 30_000
@@ -42,6 +43,10 @@ type Props = {
   repo: string
   branch: string
   path: string
+  /** Tip-changing ops (upload / folder / import). Default true for back-compat. */
+  canWrite?: boolean
+  /** Bulk archive download (`export` action). Default true for back-compat. */
+  canExport?: boolean
   onDone?: () => void
 }
 
@@ -50,6 +55,8 @@ export function ManageFilesMenu({
   repo,
   branch,
   path,
+  canWrite = true,
+  canExport = true,
   onDone,
 }: Props) {
   const detailsRef = useRef<HTMLDetailsElement>(null)
@@ -520,18 +527,24 @@ export function ManageFilesMenu({
       <details className="manage-files" ref={detailsRef}>
         <summary className="btn ghost"><ActionFiles size={14} aria-hidden="true" className="button-label-icon" />Manage Files</summary>
         <div className="manage-files-menu">
-          <button type="button" onClick={() => open('upload')}>
-            <ActionUpload size={14} aria-hidden="true" className="button-label-icon" />Upload
-          </button>
-          <button type="button" onClick={() => open('folder')}>
-            <ActionFolderPlus size={14} aria-hidden="true" className="button-label-icon" />Create folder
-          </button>
-          <button type="button" onClick={() => open('import')}>
-            <ActionImport size={14} aria-hidden="true" className="button-label-icon" />Import
-          </button>
-          <button type="button" onClick={() => open('export')}>
-            <ActionDownload size={14} aria-hidden="true" className="button-label-icon" />Export
-          </button>
+          {canWrite ? (
+            <>
+              <button type="button" onClick={() => open('upload')}>
+                <ActionUpload size={14} aria-hidden="true" className="button-label-icon" />Upload
+              </button>
+              <button type="button" onClick={() => open('folder')}>
+                <ActionFolderPlus size={14} aria-hidden="true" className="button-label-icon" />Create folder
+              </button>
+              <button type="button" onClick={() => open('import')}>
+                <ActionImport size={14} aria-hidden="true" className="button-label-icon" />Import
+              </button>
+            </>
+          ) : null}
+          {canExport ? (
+            <button type="button" onClick={() => open('export')}>
+              <ActionDownload size={14} aria-hidden="true" className="button-label-icon" />Export
+            </button>
+          ) : null}
         </div>
       </details>
 
@@ -554,15 +567,17 @@ export function ManageFilesMenu({
                 disabled={busy || uploadPaused}
               />
             </label>
-            <label>
-              Destination directory
-              <input
-                value={dstDir}
-                onChange={(e) => setDstDir(e.target.value)}
-                placeholder={path || '/'}
-                disabled={busy || uploadPaused}
-              />
-            </label>
+            <RepoDirPicker
+              namespace={namespace}
+              repo={repo}
+              branch={branch}
+              value={dstDir}
+              onChange={setDstDir}
+              label="Destination directory"
+              placeholder={path || 'data'}
+              mode="upload"
+              disabled={busy || uploadPaused}
+            />
             <label>
               Commit message
               <input
@@ -692,15 +707,17 @@ export function ManageFilesMenu({
                 disabled={busy}
               />
             </label>
-            <label>
-              Destination directory
-              <input
-                value={zipDir}
-                onChange={(e) => setZipDir(e.target.value)}
-                placeholder="empty = branch root"
-                disabled={busy}
-              />
-            </label>
+            <RepoDirPicker
+              namespace={namespace}
+              repo={repo}
+              branch={branch}
+              value={zipDir}
+              onChange={setZipDir}
+              label="Destination directory"
+              placeholder={path || 'data'}
+              mode="import"
+              disabled={busy}
+            />
             <label>
               Commit message
               <input
@@ -751,15 +768,16 @@ export function ManageFilesMenu({
             Download a zip of the current branch (or a subdirectory).
           </p>
           <form className="form" onSubmit={onExport}>
-            <label>
-              Path (empty = whole branch)
-              <input
-                value={exportPath}
-                onChange={(e) => setExportPath(e.target.value)}
-                placeholder={path || 'data'}
-                disabled={busy}
-              />
-            </label>
+            <RepoDirPicker
+              namespace={namespace}
+              repo={repo}
+              branch={branch}
+              value={exportPath}
+              onChange={setExportPath}
+              placeholder={path || 'data'}
+              mode="export"
+              disabled={busy}
+            />
             <div className="modal-actions btn-row">
               <button
                 type="button"
