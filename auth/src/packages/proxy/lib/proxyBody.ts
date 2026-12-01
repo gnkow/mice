@@ -2,6 +2,15 @@ import type { Context } from 'hono'
 import { hasAuthorQueryParam, injectAuthorFormData, injectAuthorJson, isAuthorFreeBinaryRoute } from '../../authentication/index.js'
 import type { SessionUser } from '../../authentication/principal.js'
 import { extractMessageFromForm, extractMessageFromJson, extractRepoCreateFromJson } from '../../audit/index.js'
+import {
+  BodyTooLargeError,
+  collectBytesWithLimit,
+  contentLengthExceedsLimit,
+  enforceByteLimit,
+  maxBytesForTransferKind,
+  parseContentLength,
+  transferBodyKind,
+} from './transferBodyLimits.js'
 
 /** What the proxy learned from the request body, with author fields forced to the Principal. */
 export type InterpretedBody = {
@@ -20,6 +29,8 @@ export type InterpretedBody = {
   restoreFrom?: string
   /** Applied after authorization so unauthorized Principals get 403, not 400. */
   rejection?: string
+  /** When rejection is body_too_large, the cap that was exceeded (#166). */
+  bodyTooLargeMaxBytes?: number
 }
 
 export async function interpretRequestBody(
@@ -44,14 +55,38 @@ export async function interpretRequestBody(
   let copyFrom: string | undefined
   let restoreFrom: string | undefined
   let rejection: string | undefined
+  let bodyTooLargeMaxBytes: number | undefined
+  const contentLength = parseContentLength(c.req.header('content-length'))
 
   if (method !== 'GET' && method !== 'HEAD') {
     if (contentType === 'multipart/form-data') {
+      const transferKind = transferBodyKind(method, pathname, contentType)
       let form: FormData | undefined
       try {
-        form = await c.req.formData()
-      } catch {
-        rejection = 'multipart_malformed'
+        if (transferKind === 'zip_import') {
+          const maxBytes = maxBytesForTransferKind(transferKind)
+          if (contentLengthExceedsLimit(contentLength, maxBytes)) {
+            rejection = 'body_too_large'
+            bodyTooLargeMaxBytes = maxBytes
+            await c.req.arrayBuffer().catch(() => undefined)
+          } else {
+            // Cap while reading so a missing/lying Content-Length cannot OOM the BFF.
+            const bytes = await collectBytesWithLimit(c.req.raw.body, maxBytes)
+            const ctHeader = c.req.header('content-type') ?? 'multipart/form-data'
+            form = await new Response(bytes, {
+              headers: { 'content-type': ctHeader },
+            }).formData()
+          }
+        } else {
+          form = await c.req.formData()
+        }
+      } catch (err) {
+        if (err instanceof BodyTooLargeError) {
+          rejection = 'body_too_large'
+          bodyTooLargeMaxBytes = err.maxBytes
+        } else {
+          rejection = 'multipart_malformed'
+        }
       }
       if (form) {
         message = extractMessageFromForm(form)
@@ -113,10 +148,27 @@ export async function interpretRequestBody(
         }
       }
     } else if (contentType === 'application/octet-stream') {
-      body = await c.req.arrayBuffer()
       signatureBody = {}
-      if (!isAuthorFreeBinaryRoute(method, pathname)) rejection = 'binary_on_unlisted_route'
-      reqHeaders.set('content-type', 'application/octet-stream')
+      if (!isAuthorFreeBinaryRoute(method, pathname)) {
+        rejection = 'binary_on_unlisted_route'
+        // Drain so the socket does not stall; ignore size (already refused).
+        await c.req.arrayBuffer().catch(() => undefined)
+      } else {
+        const transferKind = transferBodyKind(method, pathname, contentType)
+        const maxBytes =
+          transferKind != null ? maxBytesForTransferKind(transferKind) : null
+        if (maxBytes != null && contentLengthExceedsLimit(contentLength, maxBytes)) {
+          rejection = 'body_too_large'
+          bodyTooLargeMaxBytes = maxBytes
+          await c.req.arrayBuffer().catch(() => undefined)
+        } else if (maxBytes != null && c.req.raw.body) {
+          // Stream through with a running cap — do not buffer the whole chunk first.
+          body = enforceByteLimit(c.req.raw.body, maxBytes)
+        } else {
+          body = c.req.raw.body ?? (await c.req.arrayBuffer())
+        }
+        reqHeaders.set('content-type', 'application/octet-stream')
+      }
     } else if (contentType === 'application/gzip') {
       body = await c.req.arrayBuffer()
       signatureBody = {}
@@ -152,5 +204,6 @@ export async function interpretRequestBody(
     copyFrom,
     restoreFrom,
     rejection,
+    ...(bodyTooLargeMaxBytes != null ? { bodyTooLargeMaxBytes } : {}),
   }
 }

@@ -17,6 +17,7 @@ import { mutationSignatureAuditDetail } from '../../authentication/signing.js'
 import { createDatasetCapture, createLineageCapture, type DatasetVersions } from './proxyLineage.js'
 import { authorizeApiRequest } from '../../authz/index.js'
 import { interpretRequestBody } from './proxyBody.js'
+import { BodyTooLargeError } from './transferBodyLimits.js'
 import { nonCanonicalPathReason } from '../../shared/index.js'
 import {
   ensureBranchCreateSourceTip,
@@ -39,6 +40,7 @@ import {
   auditChainBroken,
   changeUnavailableResponse,
   noChangeResponse,
+  rejectBodyTooLarge,
   rejectUnclassifiedWrite,
   rejectUnsupportedOperation,
   rejectUrlImportDisabled,
@@ -104,6 +106,7 @@ export async function proxyToOxen(
     copyFrom,
     restoreFrom,
     rejection,
+    bodyTooLargeMaxBytes,
   } = await interpretRequestBody(c, user, method, pathname, url.searchParams, reqHeaders)
 
   const decision = await authorizeApiRequest({
@@ -124,6 +127,21 @@ export async function proxyToOxen(
       {
         status: decision.status,
         headers: { 'content-type': 'application/json' },
+      },
+    )
+  }
+
+  if (rejection === 'body_too_large') {
+    const classified = interpretRequest(method, pathname)
+    return rejectBodyTooLarge(
+      user,
+      via,
+      method,
+      pathname,
+      bodyTooLargeMaxBytes ?? 0,
+      {
+        namespace: classified.namespace ?? createNs,
+        repo: classified.repo ?? createRepo,
       },
     )
   }
@@ -510,6 +528,9 @@ export async function proxyToOxen(
         lineage.beforeUnavailable() ||
         (classified.action === 'repo.delete' && !physicalRepo))
     if (!changeUnavailable) {
+      const streamBody =
+        typeof ReadableStream !== 'undefined' &&
+        upstreamBody instanceof ReadableStream
       upstream = await getUpstreamFetch()(
         `${env.oxenUpstream}${upstreamPath}${url.search}`,
         {
@@ -517,10 +538,19 @@ export async function proxyToOxen(
           headers: reqHeaders,
           body: upstreamBody,
           redirect: 'manual',
+          // Node fetch requires duplex when the body is a web ReadableStream (#166).
+          ...(streamBody ? ({ duplex: 'half' } as RequestInit) : {}),
         },
       )
     }
   } catch (err) {
+    if (err instanceof BodyTooLargeError) {
+      if (intent) await appendOutcome(intent.id, auditFields(413))
+      return rejectBodyTooLarge(user, via, method, pathname, err.maxBytes, {
+        namespace: classified.namespace,
+        repo: classified.repo,
+      })
+    }
     if (intent) await appendOutcome(intent.id, auditFields(502))
     throw err
   }

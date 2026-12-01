@@ -1,4 +1,5 @@
 import { oxenFetch } from './client'
+import { emptyDirListing, isOxenEmptyDirNotFound } from './listDirectory'
 import {
   baseHead,
   baseName,
@@ -173,7 +174,11 @@ export function listDirectory(
   return oxenFetch<PaginatedDirEntriesResponse>(
     `${repoBase(namespace, repo)}/dir/${resource}`,
     { signal },
-  )
+  ).catch((err: unknown) => {
+    // Empty tip / missing path: oxen 404s; show an empty folder list instead.
+    if (isOxenEmptyDirNotFound(err)) return emptyDirListing()
+    throw err
+  })
 }
 
 export function getFileMetadata(

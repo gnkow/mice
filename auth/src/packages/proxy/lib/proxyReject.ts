@@ -69,6 +69,41 @@ export async function rejectUrlImportDisabled(
   )
 }
 
+/** Transfer body exceeded the chunk / zip-import cap (#166). */
+export async function rejectBodyTooLarge(
+  user: SessionUser,
+  via: AuditVia,
+  method: string,
+  pathname: string,
+  maxBytes: number,
+  scope: { namespace?: string; repo?: string } = {},
+): Promise<Response> {
+  await appendAudit({
+    actor: actorFromUser(user),
+    via,
+    method,
+    path: pathname,
+    status: 413,
+    action: 'request.rejected',
+    change: EMPTY_AUDIT_CHANGE,
+    ...(scope.namespace ? { namespace: scope.namespace } : {}),
+    ...(scope.repo ? { repo: scope.repo } : {}),
+    detail: { reason: 'body_too_large', max_bytes: maxBytes },
+  })
+  return new Response(
+    JSON.stringify({
+      status: 'error',
+      status_message: 'payload_too_large',
+      error: {
+        detail: `Request body exceeds the ${maxBytes}-byte limit for this transfer route`,
+        code: 'body_too_large',
+        max_bytes: maxBytes,
+      },
+    }),
+    { status: 413, headers: { 'content-type': 'application/json' } },
+  )
+}
+
 /** Mutating path that is not a known Oxen operation — refuse; do not write an operation audit. */
 export async function rejectUnsupportedOperation(
   user: SessionUser,
