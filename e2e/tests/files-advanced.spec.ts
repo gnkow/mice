@@ -251,10 +251,10 @@ test.describe('files advanced (F-05–F-15)', () => {
     await page.goto(repoPath(seededRepo, '/import?branch=zip-wip'))
     await page.getByRole('tab', { name: 'Import' }).click()
     const section = page.locator('section', { hasText: 'Upload zip archive' })
-    await section.getByLabel('Destination directory').fill('from-zip')
     await section.locator('input[name="file"]').setInputFiles(
       path.join(fixtures, 'sample.zip'),
     )
+    await section.getByLabel('Destination directory').fill('from-zip')
     await section.getByRole('button', { name: 'Unpack' }).click()
     await expect(page.locator('main .flash-success')).toContainText(/Zip unpacked/i, {
       timeout: 30_000,
@@ -262,6 +262,43 @@ test.describe('files advanced (F-05–F-15)', () => {
 
     await page.goto(repoPath(seededRepo, '/tree/zip-wip/from-zip'))
     await expect(page.getByRole('link', { name: /zip-src|unpacked/ })).toBeVisible({
+      timeout: 15_000,
+    })
+  })
+
+  test('F-10b: unpack stored zip from Data tab with dest + message', async ({
+    page,
+    seededRepo,
+  }) => {
+    await createBranch(seededRepo.namespace, seededRepo.repo, 'zip-row', 'main')
+    await page.goto(
+      repoPath(seededRepo, '/tree/zip-row?manage=import'),
+    )
+    const importModal = page.getByRole('dialog', { name: 'Import zip archive' })
+    await importModal.locator('input[name="file"]').setInputFiles(
+      path.join(fixtures, 'sample.zip'),
+    )
+    await importModal.getByRole('button', { name: 'Upload', exact: true }).click()
+    await expect(page.getByRole('dialog', { name: 'Import zip archive' })).toHaveCount(0, {
+      timeout: 30_000,
+    })
+    await expect(fileNameLink(page, 'sample.zip')).toBeVisible({
+      timeout: 15_000,
+    })
+    await expect(page.locator('a.hub-path-up')).toHaveCount(0)
+
+    await fileRowAction(page, 'sample.zip', 'Unpack')
+
+    const unpack = page.getByRole('dialog', { name: 'Unpack zip' })
+    await unpack.getByLabel('Destination directory').fill('from-row')
+    await unpack.getByLabel('Commit message').fill('Unpack sample from Data tab')
+    await unpack.getByRole('button', { name: 'Unpack', exact: true }).click()
+
+    await expect(page.getByText(/Unpacked sample\.zip/i)).toBeVisible({
+      timeout: 30_000,
+    })
+    await page.goto(repoPath(seededRepo, '/tree/zip-row/from-row'))
+    await expect(fileNameLink(page, /zip-src|unpacked/)).toBeVisible({
       timeout: 15_000,
     })
   })

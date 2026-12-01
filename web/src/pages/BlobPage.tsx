@@ -1,7 +1,8 @@
 import { ArchiveRestore as ActionArchiveRestore, History as ActionHistory, Save as ActionSave, X as ActionX } from 'lucide-react'
 import { Eye, Info, Tags, History, GitFork, type LucideIcon } from 'lucide-react'
 import { MetaBody } from '../components/MetaPanel'
-import { useEffect, useRef, useState } from 'react'
+import { Modal } from '../components/Modal'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { Breadcrumbs, repoCrumbs } from '../components/Breadcrumbs'
 import { UserRef } from '../components/UserRef'
@@ -99,6 +100,9 @@ export function BlobPage() {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState('')
   const [commitMessage, setCommitMessage] = useState('')
+  const [unpackOpen, setUnpackOpen] = useState(false)
+  const [unpackDest, setUnpackDest] = useState('')
+  const [unpackMessage, setUnpackMessage] = useState('')
 
   function setTab(next: BlobTab) {
     setTabState(next)
@@ -332,19 +336,36 @@ export function BlobPage() {
     }
   }
 
-  async function onUnpackZip() {
+  function openUnpackZip() {
     closeMore()
     if (onCommitRef) {
       setActionError('Unpack requires a branch tip. Switch to a branch first.')
       return
     }
     if (!isZipFilename(path)) return
+    const name = baseName(path)
+    setUnpackDest(parentPath(path))
+    setUnpackMessage(`Unpack ${name}`)
+    setActionError(null)
+    setActionInfo(null)
+    setUnpackOpen(true)
+  }
+
+  function closeUnpackZip() {
+    if (busy) return
+    setUnpackOpen(false)
+  }
+
+  async function onUnpackZipSubmit(e: FormEvent) {
+    e.preventDefault()
+    if (!isZipFilename(path)) return
+    const name = baseName(path)
+    const destDir = unpackDest.trim()
+    const message = unpackMessage.trim() || `Unpack ${name}`
     setBusy(true)
     setActionError(null)
     setActionInfo(null)
     try {
-      const name = baseName(path)
-      const destDir = parentPath(path)
       const blob = await downloadFile(namespace, repo, branch, path)
       const file = new File([blob], name, { type: 'application/zip' })
       const res = await uploadZipArchive(
@@ -353,8 +374,9 @@ export function BlobPage() {
         writeBranch,
         destDir,
         file,
-        `Unpack ${name}`,
+        message,
       )
+      setUnpackOpen(false)
       setActionInfo(
         `Unpacked ${name} → ${destDir || 'branch root'} (commit ${res.commit.id.slice(0, 8)})`,
       )
@@ -700,7 +722,7 @@ export function BlobPage() {
                   type="button"
                   role="menuitem"
                   disabled={busy}
-                  onClick={() => void onUnpackZip()}
+                  onClick={openUnpackZip}
                 >
                   <ActionArchiveRestore size={15} />
                   Unpack zip
@@ -1097,6 +1119,56 @@ export function BlobPage() {
             )}
           </StateBlock>
         </section>
+      )}
+
+      {unpackOpen && (
+        <Modal title="Unpack zip" onClose={closeUnpackZip}>
+          <p className="muted small">
+            Expand <code className="mono">{path}</code> onto this branch.
+          </p>
+          <form className="form" onSubmit={(e) => void onUnpackZipSubmit(e)}>
+            <label>
+              Destination directory
+              <input
+                value={unpackDest}
+                onChange={(e) => setUnpackDest(e.target.value)}
+                placeholder="empty = branch root"
+                disabled={busy}
+                autoFocus
+                spellCheck={false}
+              />
+            </label>
+            <label>
+              Commit message
+              <input
+                value={unpackMessage}
+                onChange={(e) => setUnpackMessage(e.target.value)}
+                placeholder={`Unpack ${baseName(path)}`}
+                disabled={busy}
+              />
+            </label>
+            <div className="modal-actions btn-row">
+              <button
+                type="button"
+                className="btn ghost"
+                onClick={closeUnpackZip}
+                disabled={busy}
+              >
+                <ActionX size={14} aria-hidden="true" className="button-label-icon" />
+                Cancel
+              </button>
+              <button className="btn" type="submit" disabled={busy}>
+                <ActionArchiveRestore
+                  size={14}
+                  aria-hidden="true"
+                  className="button-label-icon"
+                />
+                {busy ? 'Unpacking…' : 'Unpack'}
+              </button>
+            </div>
+          </form>
+          {actionError && <p className="error">{actionError}</p>}
+        </Modal>
       )}
     </main>
   )

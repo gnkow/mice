@@ -12,6 +12,7 @@ import { FileIcon } from '../components/FileIcon'
 import { DataTypeIcon, RestoreIcon } from '../components/icons'
 import { ManageFilesMenu } from '../components/ManageFilesMenu'
 import { Markdown } from '../components/Markdown'
+import { Modal } from '../components/Modal'
 import { StateBlock } from '../components/StateBlock'
 import { useAsync } from '../hooks/useAsync'
 import {
@@ -92,6 +93,9 @@ export function TreePage() {
     from: string
   } | null>(null)
   const [pathChangeTo, setPathChangeTo] = useState('')
+  const [unpackZip, setUnpackZip] = useState<{ path: string } | null>(null)
+  const [unpackDest, setUnpackDest] = useState('')
+  const [unpackMessage, setUnpackMessage] = useState('')
   const [nameFilter, setNameFilter] = useState('')
   const [viewMode, setViewMode] = useState<'list' | 'grid'>('list')
   const [sortAsc, setSortAsc] = useState(true)
@@ -177,7 +181,7 @@ export function TreePage() {
     }
   }
 
-  function onUnpackZip(entryPath: string) {
+  function openUnpackZip(entryPath: string) {
     if (onCommitRef) {
       setError('Unpack requires a branch tip. Switch to a branch first.')
       return
@@ -186,7 +190,27 @@ export function TreePage() {
       el.removeAttribute('open')
     }
     const name = baseName(entryPath)
-    const destDir = parentPath(entryPath)
+    setUnpackZip({ path: entryPath })
+    setUnpackDest(parentPath(entryPath))
+    setUnpackMessage(`Unpack ${name}`)
+    setError(null)
+    setInfo(null)
+  }
+
+  function closeUnpackZip() {
+    if (busy) return
+    setUnpackZip(null)
+    setUnpackDest('')
+    setUnpackMessage('')
+  }
+
+  function onUnpackZipSubmit(e: FormEvent) {
+    e.preventDefault()
+    if (!unpackZip) return
+    const entryPath = unpackZip.path
+    const name = baseName(entryPath)
+    const destDir = unpackDest.trim()
+    const message = unpackMessage.trim() || `Unpack ${name}`
     void run(async () => {
       const blob = await downloadFile(namespace, repo, branch, entryPath)
       const file = new File([blob], name, { type: 'application/zip' })
@@ -196,8 +220,11 @@ export function TreePage() {
         writeBranch,
         destDir,
         file,
-        `Unpack ${name}`,
+        message,
       )
+      setUnpackZip(null)
+      setUnpackDest('')
+      setUnpackMessage('')
       setInfo(
         `Unpacked ${name} → ${destDir || 'branch root'} (commit ${res.commit.id.slice(0, 8)})`,
       )
@@ -667,14 +694,6 @@ export function TreePage() {
             )}
           </span>
         ))}
-        {path && (
-          <Link
-            className="muted small hub-path-up"
-            to={`/n/${encodeURIComponent(namespace)}/r/${encodeURIComponent(repo)}/tree/${encodeURIComponent(branch)}${parentPath(path) ? `/${parentPath(path)}` : ''}`}
-          >
-            Up
-          </Link>
-        )}
       </nav>
 
       <StateBlock
@@ -930,7 +949,7 @@ export function TreePage() {
                                   <button
                                     type="button"
                                     disabled={busy}
-                                    onClick={() => onUnpackZip(entryPath)}
+                                    onClick={() => openUnpackZip(entryPath)}
                                   >
                                     <ActionArchiveRestore
                                       size={14}
@@ -1094,6 +1113,57 @@ export function TreePage() {
             )}
           </StateBlock>
         </section>
+      )}
+
+      {unpackZip && (
+        <Modal title="Unpack zip" onClose={closeUnpackZip}>
+          <p className="muted small">
+            Expand <code className="mono">{unpackZip.path}</code> onto this
+            branch.
+          </p>
+          <form className="form" onSubmit={onUnpackZipSubmit}>
+            <label>
+              Destination directory
+              <input
+                value={unpackDest}
+                onChange={(e) => setUnpackDest(e.target.value)}
+                placeholder="empty = branch root"
+                disabled={busy}
+                autoFocus
+                spellCheck={false}
+              />
+            </label>
+            <label>
+              Commit message
+              <input
+                value={unpackMessage}
+                onChange={(e) => setUnpackMessage(e.target.value)}
+                placeholder={`Unpack ${baseName(unpackZip.path)}`}
+                disabled={busy}
+              />
+            </label>
+            <div className="modal-actions btn-row">
+              <button
+                type="button"
+                className="btn ghost"
+                onClick={closeUnpackZip}
+                disabled={busy}
+              >
+                <ActionX size={14} aria-hidden="true" className="button-label-icon" />
+                Cancel
+              </button>
+              <button className="btn" type="submit" disabled={busy}>
+                <ActionArchiveRestore
+                  size={14}
+                  aria-hidden="true"
+                  className="button-label-icon"
+                />
+                {busy ? 'Unpacking…' : 'Unpack'}
+              </button>
+            </div>
+          </form>
+          {error && <p className="error">{error}</p>}
+        </Modal>
       )}
 
       {pathChange && (
