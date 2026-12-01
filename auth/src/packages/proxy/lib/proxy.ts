@@ -9,8 +9,11 @@ import { actorFromUser } from '../../audit/index.js'
 import {
   appendIntent,
   appendOutcome,
+  parseClientSha256Claim,
   planTransferAudit,
   rememberUploadIntent,
+  uploadBlobReader,
+  verifyUploadSha256AtComplete,
 } from '../../audit/index.js'
 import { auditChainBlocked } from '../../audit/index.js'
 import type { AuditEvent, AuditVia } from '../../audit/index.js'
@@ -52,6 +55,7 @@ import {
 } from './proxyReject.js'
 import { resolveMutationControls } from './proxyMutationControls.js'
 import { getUpstreamFetch, loadMergeAuthors, setUpstreamFetch } from './proxyUpstream.js'
+import { readOxenVersionBlob } from './oxenVersionBlob.js'
 
 export { setUpstreamFetch }
 
@@ -240,6 +244,7 @@ export async function proxyToOxen(
   })
 
   // Chunked upload (#167): Intent at create, skip chunks, Outcome at complete.
+  // #168: optional client SHA-256 claim at create; verify at complete.
   const transferPlan = mutating
     ? await planTransferAudit({
         transferPhase: classified.transferPhase,
@@ -252,6 +257,22 @@ export async function proxyToOxen(
       })
     : { mode: 'normal' as const }
 
+  let createSha256Claim: string | undefined
+  if (mutating && transferPlan.mode === 'open_intent') {
+    const parsedClaim = parseClientSha256Claim(signatureBody)
+    if (!parsedClaim.ok) {
+      return new Response(
+        JSON.stringify({
+          status: 'error',
+          status_message: 'bad_request',
+          error: { detail: parsedClaim.error, code: 'sha256_claim_invalid' },
+        }),
+        { status: 400, headers: { 'content-type': 'application/json' } },
+      )
+    }
+    if (parsedClaim.claim) createSha256Claim = parsedClaim.claim
+  }
+
   // Fail closed: nothing reaches oxen unless the intent is on the chain
   // (except chunk PUTs, which ride under the create Intent).
   let intent: AuditEvent | undefined
@@ -259,17 +280,29 @@ export async function proxyToOxen(
   let openIntentKey: string | undefined
   /** Complete links Outcome to this create Intent id (no new Intent). */
   let linkedIntentId: string | undefined
+  /** SHA-256 claim remembered at create (#168). */
+  let linkedSha256Claim: string | undefined
   const skipTransferAudit = transferPlan.mode === 'skip'
 
   if (mutating && !skipTransferAudit) {
     try {
       if (transferPlan.mode === 'link_outcome') {
         linkedIntentId = transferPlan.intentId
+        linkedSha256Claim = transferPlan.sha256Claim
       } else {
-        intent = await appendIntent(auditFields(0))
+        const baseFields = auditFields(0)
+        intent = await appendIntent({
+          ...baseFields,
+          detail: {
+            ...baseFields.detail,
+            ...(createSha256Claim ? { sha256_claim: createSha256Claim } : {}),
+          },
+        })
         if (transferPlan.mode === 'open_intent') {
           openIntentKey = transferPlan.key
-          await rememberUploadIntent(transferPlan.key, intent.id)
+          await rememberUploadIntent(transferPlan.key, intent.id, undefined, {
+            sha256Claim: createSha256Claim,
+          })
         }
       }
     } catch (err) {
@@ -661,17 +694,93 @@ export async function proxyToOxen(
         await writeOutcome({ ...auditFields(400), change: EMPTY_AUDIT_CHANGE })
         return noChangeResponse()
       }
-      const outcomeFields = auditFields(upstream.status, versions)
+      let sha256Detail: Record<string, unknown> = {}
+      let outcomeStatus = upstream.status
+      if (
+        upstream.ok &&
+        linkedSha256Claim &&
+        ns &&
+        repo &&
+        typeof classified.detail?.upload_id === 'string'
+      ) {
+        const verified = await verifyUploadSha256AtComplete({
+          claim: linkedSha256Claim,
+          namespace: ns,
+          repo,
+          uploadId: classified.detail.upload_id,
+          readBlob: async (input) => {
+            const injected = await uploadBlobReader()(input)
+            if (injected) return injected
+            return readOxenVersionBlob({
+              namespace: physicalRepo?.namespaceId ?? input.namespace,
+              repo: physicalRepo?.repositoryId ?? input.repo,
+              uploadId: input.uploadId,
+            })
+          },
+        })
+        if (verified.status === 'verified') {
+          sha256Detail = { sha256: verified.digest, sha256_ok: true }
+        } else if (verified.status === 'mismatch') {
+          // Full mismatch UX / admin notify is #169; refuse fail-closed here.
+          outcomeStatus = 422
+          sha256Detail = {
+            sha256: verified.digest,
+            sha256_claim: verified.claim,
+            sha256_ok: false,
+          }
+        } else if (verified.status === 'unread') {
+          outcomeStatus = 503
+          sha256Detail = {
+            sha256_claim: verified.claim,
+            sha256_ok: false,
+            sha256_error: 'unread',
+          }
+        }
+      }
+      const outcomeFields = auditFields(outcomeStatus, versions)
       auditEvent = await writeOutcome({
         ...outcomeFields,
         change,
         detail: {
           ...outcomeFields.detail,
+          ...sha256Detail,
           ...(mergeAuthors
             ? selfMergeAuditDetail(user, mergeAuthors, { allow: true })
             : {}),
         },
       })
+      if (outcomeStatus === 422) {
+        return new Response(
+          JSON.stringify({
+            status: 'error',
+            status_message: 'hash_mismatch',
+            error: {
+              detail: 'SHA-256 claim does not match assembled upload',
+              code: 'sha256_mismatch',
+              ...(typeof sha256Detail.sha256 === 'string'
+                ? { sha256: sha256Detail.sha256 }
+                : {}),
+              ...(typeof sha256Detail.sha256_claim === 'string'
+                ? { sha256_claim: sha256Detail.sha256_claim }
+                : {}),
+            },
+          }),
+          { status: 422, headers: { 'content-type': 'application/json' } },
+        )
+      }
+      if (outcomeStatus === 503 && sha256Detail.sha256_error === 'unread') {
+        return new Response(
+          JSON.stringify({
+            status: 'error',
+            status_message: 'unavailable',
+            error: {
+              detail: 'Could not stream upload for SHA-256 verification',
+              code: 'sha256_unread',
+            },
+          }),
+          { status: 503, headers: { 'content-type': 'application/json' } },
+        )
+      }
     }
     await lineage.after(upstream, buffered, auditEvent?.id)
 

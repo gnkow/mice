@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { describe, it } from 'node:test'
-import { xxh128File } from './hash.ts'
+import { hashFileForUpload, xxh128File } from './hash.ts'
 
 describe('xxh128File progress', () => {
   it('reports byte progress while hashing so the UI can paint a bar', async () => {
@@ -36,5 +37,16 @@ describe('xxh128File progress', () => {
         ),
       (err: unknown) => err instanceof DOMException && err.name === 'AbortError',
     )
+  })
+})
+
+describe('hashFileForUpload (#168)', () => {
+  it('returns XXH version id and matching SHA-256 claim in one pass', async () => {
+    const bytes = new Uint8Array([1, 2, 3, 4, 5])
+    const file = new File([bytes], 'claim.bin')
+    const expectedSha = createHash('sha256').update(bytes).digest('hex')
+    const { versionId, sha256 } = await hashFileForUpload(file)
+    assert.ok(versionId.length > 0)
+    assert.equal(sha256, expectedSha)
   })
 })

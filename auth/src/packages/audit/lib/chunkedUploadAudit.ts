@@ -4,25 +4,33 @@
  * Chunk PUTs are not independent audited mutations — they ride under the upload id
  * recorded on the create Intent. Callers inject a store so tests stay in-memory and
  * production can durable-ize later (#171 abandon TTL).
+ *
+ * #168: optional client SHA-256 claim rides with the open Intent until complete.
  */
 
+export type UploadIntentRecord = {
+  intentId: string
+  /** Lowercase hex claim from create; verified at complete (#168). */
+  sha256Claim?: string
+}
+
 export type UploadIntentStore = {
-  remember(key: string, intentId: string): void | Promise<void>
+  remember(key: string, record: UploadIntentRecord): void | Promise<void>
   /** Remove and return the open Intent for this upload (complete / abandon). */
-  take(key: string): string | null | Promise<string | null>
+  take(key: string): UploadIntentRecord | null | Promise<UploadIntentRecord | null>
 }
 
 /** In-process adapter — fine for single-BFF tests; replace for multi-instance. */
 export function createMemoryUploadIntentStore(): UploadIntentStore {
-  const map = new Map<string, string>()
+  const map = new Map<string, UploadIntentRecord>()
   return {
-    remember(key, intentId) {
-      map.set(key, intentId)
+    remember(key, record) {
+      map.set(key, record)
     },
     take(key) {
-      const id = map.get(key) ?? null
-      if (id) map.delete(key)
-      return id
+      const record = map.get(key) ?? null
+      if (record) map.delete(key)
+      return record
     },
   }
 }
@@ -49,8 +57,8 @@ export type TransferAuditPlan =
   | { mode: 'open_intent'; key: string }
   /** Chunk: proxy with no Intent/Outcome. */
   | { mode: 'skip' }
-  /** Complete: Outcome linked to the create Intent. */
-  | { mode: 'link_outcome'; intentId: string }
+  /** Complete: Outcome linked to the create Intent (optional SHA-256 claim from create). */
+  | { mode: 'link_outcome'; intentId: string; sha256Claim?: string }
   /**
    * Complete with no remembered Intent (restart, other instance, pre-#167 create).
    * Fall back to a single-request Intent→Outcome so evidence is not lost.
@@ -87,9 +95,13 @@ export async function planTransferAudit(input: {
 
   if (phase === 'create') return { mode: 'open_intent', key }
 
-  const intentId = await store.take(key)
-  if (!intentId) return { mode: 'normal' }
-  return { mode: 'link_outcome', intentId }
+  const record = await store.take(key)
+  if (!record) return { mode: 'normal' }
+  return {
+    mode: 'link_outcome',
+    intentId: record.intentId,
+    ...(record.sha256Claim ? { sha256Claim: record.sha256Claim } : {}),
+  }
 }
 
 /** After a successful create Intent append. */
@@ -97,6 +109,10 @@ export async function rememberUploadIntent(
   key: string,
   intentId: string,
   store: UploadIntentStore = activeStore,
+  opts?: { sha256Claim?: string },
 ): Promise<void> {
-  await store.remember(key, intentId)
+  await store.remember(key, {
+    intentId,
+    ...(opts?.sha256Claim ? { sha256Claim: opts.sha256Claim } : {}),
+  })
 }

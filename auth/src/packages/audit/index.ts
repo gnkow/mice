@@ -66,7 +66,22 @@ export {
   uploadIntentStore,
   useUploadIntentStore,
 } from './lib/chunkedUploadAudit.js'
-export type { TransferAuditPlan, UploadIntentStore } from './lib/chunkedUploadAudit.js'
+export type {
+  TransferAuditPlan,
+  UploadIntentRecord,
+  UploadIntentStore,
+} from './lib/chunkedUploadAudit.js'
+export {
+  parseClientSha256Claim,
+  sha256HexOf,
+  uploadBlobReader,
+  useUploadBlobReader,
+  verifyUploadSha256AtComplete,
+} from './lib/uploadSha256.js'
+export type {
+  UploadBlobReader,
+  UploadSha256VerifyResult,
+} from './lib/uploadSha256.js'
 export { intentReasonFields } from './lib/auditReasonFields.js'
 
 // --- query / export ---

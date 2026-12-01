@@ -39,7 +39,7 @@ describe('planTransferAudit (#167)', () => {
   it('links complete to the remembered create Intent', async () => {
     const store = createMemoryUploadIntentStore()
     const key = uploadAuditKey('n', 'r', 'v1')
-    await rememberUploadIntent(key, 'intent-1', store)
+    await rememberUploadIntent(key, 'intent-1', store, { sha256Claim: 'a'.repeat(64) })
     const plan = await planTransferAudit({
       transferPhase: 'complete',
       uploadId: 'v1',
@@ -47,7 +47,11 @@ describe('planTransferAudit (#167)', () => {
       repo: 'r',
       store,
     })
-    assert.deepEqual(plan, { mode: 'link_outcome', intentId: 'intent-1' })
+    assert.deepEqual(plan, {
+      mode: 'link_outcome',
+      intentId: 'intent-1',
+      sha256Claim: 'a'.repeat(64),
+    })
     // take is one-shot
     const again = await planTransferAudit({
       transferPhase: 'complete',

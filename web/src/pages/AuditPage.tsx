@@ -945,6 +945,7 @@ export function AuditPage() {
                       </td>
                       <td className="audit-col-actions">
                         <div className="audit-signature-actions btn-row">
+                          <HashEvidence event={ev} />
                           <SignatureEvidence event={ev} />
                         </div>
                       </td>
@@ -1014,6 +1015,69 @@ function evidenceTestId(label: string): string | undefined {
   if (label === 'Verified at') return 'signature-evidence-verified-at'
   if (label === 'Issuer') return 'signature-evidence-issuer'
   return undefined
+}
+
+/** SHA-256 integrity evidence from chunked upload verify-at-complete (#168). */
+function HashEvidence({ event }: { event: AuditEvent }) {
+  const [open, setOpen] = useState(false)
+  const digest =
+    typeof event.detail?.sha256 === 'string' ? event.detail.sha256.trim() : ''
+  const claim =
+    typeof event.detail?.sha256_claim === 'string' ? event.detail.sha256_claim.trim() : ''
+  const ok = event.detail?.sha256_ok === true
+  if (!digest && !claim) return null
+  const shown = digest || claim
+  const short = shown.length > 16 ? `${shown.slice(0, 12)}…` : shown
+  const statusLabel = ok ? 'Verified' : digest ? 'Mismatch' : 'Claimed'
+  return (
+    <div className="hash-evidence-cell small" data-testid="hash-evidence">
+      <button
+        type="button"
+        className="btn ghost small hash-evidence-open"
+        aria-label="SHA-256 integrity"
+        title={`${statusLabel} SHA-256 ${shown}`}
+        onClick={() => setOpen(true)}
+      >
+        <ActionShieldCheck size={12} aria-hidden="true" className="button-label-icon" />
+        SHA-256
+      </button>
+      <div className="muted mono small hash-evidence-preview" title={shown}>
+        {short}
+      </div>
+      {open ? (
+        <Modal title="SHA-256 integrity" onClose={() => setOpen(false)} wide>
+          <div className="hash-evidence" data-testid="hash-evidence-modal">
+            <p className="muted small">
+              Client claim verified by the BFF at upload complete. SHA-256 is
+              authoritative; oxen&apos;s XXH3 id remains the version identifier.
+            </p>
+            <dl>
+              <div>
+                <dt className="muted">Status</dt>
+                <dd data-testid="hash-evidence-status">{statusLabel}</dd>
+              </div>
+              {digest ? (
+                <div>
+                  <dt className="muted">Digest</dt>
+                  <dd className="mono" data-testid="hash-evidence-digest">
+                    {digest}
+                  </dd>
+                </div>
+              ) : null}
+              {claim && claim !== digest ? (
+                <div>
+                  <dt className="muted">Client claim</dt>
+                  <dd className="mono" data-testid="hash-evidence-claim">
+                    {claim}
+                  </dd>
+                </div>
+              ) : null}
+            </dl>
+          </div>
+        </Modal>
+      ) : null}
+    </div>
+  )
 }
 
 function SignatureEvidence({ event }: { event: AuditEvent }) {

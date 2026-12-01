@@ -42,7 +42,7 @@ import type {
   WorkspaceResponse,
 } from './types'
 import { OxenApiError } from './types'
-import { xxh128File } from './hash'
+import { hashFileForUpload } from './hash'
 import {
   completeNumChunks,
   formatUploadErrorMessage,
@@ -1303,6 +1303,8 @@ export async function uploadLargeFile(
      * before any network), skip a second full-file hash.
      */
     versionId?: string
+    /** Client SHA-256 claim (#168); hashed with versionId when omitted. */
+    sha256?: string
     onProgress?: (p: LargeUploadProgress) => void
     signal?: AbortSignal
   } = {},
@@ -1310,7 +1312,8 @@ export async function uploadLargeFile(
   const { dstDir = '', workspaceId, onProgress, signal } = opts
   const chunksTotal = Math.max(1, Math.ceil(file.size / LARGE_CHUNK))
   let versionId = opts.versionId?.trim() || ''
-  if (!versionId) {
+  let sha256Claim = opts.sha256?.trim().toLowerCase() || ''
+  if (!versionId || !sha256Claim) {
     onProgress?.({
       phase: 'hash',
       bytesSent: 0,
@@ -1318,7 +1321,7 @@ export async function uploadLargeFile(
       chunksDone: 0,
       chunksTotal,
     })
-    versionId = await xxh128File(
+    const hashed = await hashFileForUpload(
       file,
       (bytesRead, totalBytes) => {
         onProgress?.({
@@ -1331,6 +1334,8 @@ export async function uploadLargeFile(
       },
       signal,
     )
+    if (!versionId) versionId = hashed.versionId
+    if (!sha256Claim) sha256Claim = hashed.sha256
   }
   const identity = {
     namespace,
@@ -1363,6 +1368,8 @@ export async function uploadLargeFile(
             file_name: file.name,
             size: file.size,
             dst_dir: dstDir || undefined,
+            // Authoritative integrity claim; BFF verifies at complete (#168).
+            sha256: sha256Claim,
           },
           signal,
         },

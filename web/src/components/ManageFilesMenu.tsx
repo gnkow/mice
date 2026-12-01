@@ -17,7 +17,7 @@ import {
   type LargeUploadProgress,
 } from '../lib/oxen/api'
 import { formatBytes } from '../lib/oxen/client'
-import { xxh128File } from '../lib/oxen/hash'
+import { hashFileForUpload } from '../lib/oxen/hash'
 import {
   initialLargeUploadProgress,
   largeUploadPercent,
@@ -306,7 +306,7 @@ export function ManageFilesMenu({
         if (large.length > 0) {
           // Hash locally first so the bar moves immediately — do not wait on workspace
           // create (a hung POST previously left the UI at 0% forever).
-          const prepared: { file: File; versionId: string }[] = []
+          const prepared: { file: File; versionId: string; sha256: string }[] = []
           for (const file of large) {
             setCurrentFile(file.name)
             const chunksTotal = Math.max(
@@ -320,7 +320,7 @@ export function ManageFilesMenu({
               chunksDone: 0,
               chunksTotal,
             })
-            const versionId = await xxh128File(
+            const hashed = await hashFileForUpload(
               file,
               (bytesRead, totalBytes) => {
                 setProgress({
@@ -333,12 +333,16 @@ export function ManageFilesMenu({
               },
               signal,
             )
-            prepared.push({ file, versionId })
+            prepared.push({
+              file,
+              versionId: hashed.versionId,
+              sha256: hashed.sha256,
+            })
           }
 
           // After hash, skip files whose tip path already has the same content —
           // avoids chunk upload + merge NoChanges (#167 feedback).
-          const toUpload: { file: File; versionId: string }[] = []
+          const toUpload: { file: File; versionId: string; sha256: string }[] = []
           const unchanged: string[] = []
           for (const item of prepared) {
             const dest = joinPath(destRoot, item.file.name)
@@ -384,12 +388,13 @@ export function ManageFilesMenu({
             )
             const workspaceId = created.workspace.id
             try {
-              for (const { file, versionId } of toUpload) {
+              for (const { file, versionId, sha256 } of toUpload) {
                 setCurrentFile(file.name)
                 const result = await uploadLargeFile(namespace, repo, file, {
                   dstDir: destRoot,
                   workspaceId,
                   versionId,
+                  sha256,
                   onProgress: setProgress,
                   signal,
                 })
