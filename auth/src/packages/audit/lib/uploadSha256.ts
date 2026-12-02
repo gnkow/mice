@@ -3,7 +3,7 @@
  *
  * SHA-256 is authoritative integrity evidence; XXH3 stays oxen's version id.
  * Claim is accepted at create; verification streams the assembled blob at complete.
- * Hash-mismatch failure UX / admin notify is #169.
+ * Hash-mismatch Outcome + admin notify: see uploadHashMismatch (#169).
  */
 
 import { createHash } from 'node:crypto'

@@ -82,6 +82,14 @@ export type {
   UploadBlobReader,
   UploadSha256VerifyResult,
 } from './lib/uploadSha256.js'
+export {
+  HASH_MISMATCH_FAILURE_CLASS,
+  alertUploadHashMismatch,
+  hashMismatchNotification,
+  hashMismatchOutcomeDetail,
+  initUploadHashMismatchAlert,
+} from './lib/uploadHashMismatch.js'
+export type { HashMismatchNotifyEvent } from './lib/uploadHashMismatch.js'
 export { intentReasonFields } from './lib/auditReasonFields.js'
 
 // --- query / export ---

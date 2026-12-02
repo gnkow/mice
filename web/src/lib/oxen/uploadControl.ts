@@ -96,6 +96,13 @@ export function sameOxenContentHash(
 export function formatUploadErrorMessage(err: unknown): string {
   const text = errorText(err).trim()
   if (!text) return 'Upload failed'
+  if (
+    /^hash_mismatch$/i.test(text) ||
+    /^sha256_mismatch$/i.test(text) ||
+    /SHA-256 claim does not match/i.test(text)
+  ) {
+    return 'Upload refused: SHA-256 does not match the claimed digest. There is no override — contact an administrator if this keeps happening.'
+  }
   if (/^internal_server_error$/i.test(text)) {
     return 'Upload failed on the server (missing or incomplete chunks). Try again — the upload will restart from the beginning if needed.'
   }

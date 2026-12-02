@@ -1017,13 +1017,17 @@ function evidenceTestId(label: string): string | undefined {
   return undefined
 }
 
-/** SHA-256 integrity evidence from chunked upload verify-at-complete (#168). */
+/** SHA-256 integrity evidence from chunked upload verify-at-complete (#168 / #169). */
 function HashEvidence({ event }: { event: AuditEvent }) {
   const [open, setOpen] = useState(false)
   const digest =
     typeof event.detail?.sha256 === 'string' ? event.detail.sha256.trim() : ''
   const claim =
     typeof event.detail?.sha256_claim === 'string' ? event.detail.sha256_claim.trim() : ''
+  const failureClass =
+    typeof event.detail?.failure_class === 'string'
+      ? event.detail.failure_class.trim()
+      : ''
   const ok = event.detail?.sha256_ok === true
   if (!digest && !claim) return null
   const shown = digest || claim
@@ -1048,14 +1052,23 @@ function HashEvidence({ event }: { event: AuditEvent }) {
         <Modal title="SHA-256 integrity" onClose={() => setOpen(false)} wide>
           <div className="hash-evidence" data-testid="hash-evidence-modal">
             <p className="muted small">
-              Client claim verified by the BFF at upload complete. SHA-256 is
-              authoritative; oxen&apos;s XXH3 id remains the version identifier.
+              {statusLabel === 'Mismatch'
+                ? 'Upload refused: claimed and verified digests disagree. There is no override; instance admins are notified.'
+                : 'Client claim verified by the BFF at upload complete. SHA-256 is authoritative; oxen\u2019s XXH3 id remains the version identifier.'}
             </p>
             <dl>
               <div>
                 <dt className="muted">Status</dt>
                 <dd data-testid="hash-evidence-status">{statusLabel}</dd>
               </div>
+              {failureClass ? (
+                <div>
+                  <dt className="muted">Failure class</dt>
+                  <dd className="mono" data-testid="hash-evidence-failure-class">
+                    {failureClass}
+                  </dd>
+                </div>
+              ) : null}
               {digest ? (
                 <div>
                   <dt className="muted">Digest</dt>

@@ -7,8 +7,10 @@ import { interpretRequest } from '../../authentication/session.js'
 import type { SessionUser } from '../../authentication/principal.js'
 import { actorFromUser } from '../../audit/index.js'
 import {
+  alertUploadHashMismatch,
   appendIntent,
   appendOutcome,
+  hashMismatchOutcomeDetail,
   parseClientSha256Claim,
   planTransferAudit,
   rememberUploadIntent,
@@ -591,6 +593,78 @@ export async function proxyToOxen(
     await ensureBranchCreateSourceTip(ns, repo, fromName, user)
   }
 
+  // #169 / Q24: when a SHA-256 claim is present, verify before oxen complete so a
+  // mismatch refuses without landing the version finalize (no commit path).
+  let preVerifiedSha256: string | undefined
+  const uploadIdForVerify =
+    typeof classified.detail?.upload_id === 'string'
+      ? classified.detail.upload_id
+      : undefined
+  const readBlobForVerify = async (input: {
+    namespace: string
+    repo: string
+    uploadId: string
+  }) => {
+    const injected = await uploadBlobReader()(input)
+    if (injected) return injected
+    return readOxenVersionBlob({
+      namespace: physicalRepo?.namespaceId ?? input.namespace,
+      repo: physicalRepo?.repositoryId ?? input.repo,
+      uploadId: input.uploadId,
+    })
+  }
+  if (
+    mutating &&
+    transferPlan.mode === 'link_outcome' &&
+    linkedSha256Claim &&
+    ns &&
+    repo &&
+    uploadIdForVerify
+  ) {
+    const early = await verifyUploadSha256AtComplete({
+      claim: linkedSha256Claim,
+      namespace: ns,
+      repo,
+      uploadId: uploadIdForVerify,
+      readBlob: readBlobForVerify,
+    })
+    if (early.status === 'mismatch') {
+      const mismatchDetail = hashMismatchOutcomeDetail({
+        digest: early.digest,
+        claim: early.claim,
+        uploadId: uploadIdForVerify,
+      })
+      const fields = auditFields(422)
+      await writeOutcome({
+        ...fields,
+        change: EMPTY_AUDIT_CHANGE,
+        detail: { ...fields.detail, ...mismatchDetail },
+      })
+      await alertUploadHashMismatch({
+        namespace: ns,
+        repo,
+        uploadId: uploadIdForVerify,
+        claim: early.claim,
+        digest: early.digest,
+      })
+      return new Response(
+        JSON.stringify({
+          status: 'error',
+          status_message: 'hash_mismatch',
+          error: {
+            detail: 'SHA-256 claim does not match assembled upload',
+            code: 'sha256_mismatch',
+            sha256: early.digest,
+            sha256_claim: early.claim,
+          },
+        }),
+        { status: 422, headers: { 'content-type': 'application/json' } },
+      )
+    }
+    if (early.status === 'verified') preVerifiedSha256 = early.digest
+    // unread → fall through; verify after oxen complete when the blob is readable
+  }
+
   // Fail closed: when the before-state of a mutation cannot be read, nothing reaches oxen.
   let upstream: Response | undefined
   let changeUnavailable = false
@@ -696,51 +770,47 @@ export async function proxyToOxen(
       }
       let sha256Detail: Record<string, unknown> = {}
       let outcomeStatus = upstream.status
-      if (
-        upstream.ok &&
-        linkedSha256Claim &&
-        ns &&
-        repo &&
-        typeof classified.detail?.upload_id === 'string'
-      ) {
-        const verified = await verifyUploadSha256AtComplete({
-          claim: linkedSha256Claim,
-          namespace: ns,
-          repo,
-          uploadId: classified.detail.upload_id,
-          readBlob: async (input) => {
-            const injected = await uploadBlobReader()(input)
-            if (injected) return injected
-            return readOxenVersionBlob({
-              namespace: physicalRepo?.namespaceId ?? input.namespace,
-              repo: physicalRepo?.repositoryId ?? input.repo,
-              uploadId: input.uploadId,
+      if (upstream.ok && linkedSha256Claim && ns && repo && uploadIdForVerify) {
+        if (preVerifiedSha256) {
+          sha256Detail = { sha256: preVerifiedSha256, sha256_ok: true }
+        } else {
+          const verified = await verifyUploadSha256AtComplete({
+            claim: linkedSha256Claim,
+            namespace: ns,
+            repo,
+            uploadId: uploadIdForVerify,
+            readBlob: readBlobForVerify,
+          })
+          if (verified.status === 'verified') {
+            sha256Detail = { sha256: verified.digest, sha256_ok: true }
+          } else if (verified.status === 'mismatch') {
+            outcomeStatus = 422
+            sha256Detail = hashMismatchOutcomeDetail({
+              digest: verified.digest,
+              claim: verified.claim,
+              uploadId: uploadIdForVerify,
             })
-          },
-        })
-        if (verified.status === 'verified') {
-          sha256Detail = { sha256: verified.digest, sha256_ok: true }
-        } else if (verified.status === 'mismatch') {
-          // Full mismatch UX / admin notify is #169; refuse fail-closed here.
-          outcomeStatus = 422
-          sha256Detail = {
-            sha256: verified.digest,
-            sha256_claim: verified.claim,
-            sha256_ok: false,
-          }
-        } else if (verified.status === 'unread') {
-          outcomeStatus = 503
-          sha256Detail = {
-            sha256_claim: verified.claim,
-            sha256_ok: false,
-            sha256_error: 'unread',
+            await alertUploadHashMismatch({
+              namespace: ns,
+              repo,
+              uploadId: uploadIdForVerify,
+              claim: verified.claim,
+              digest: verified.digest,
+            })
+          } else if (verified.status === 'unread') {
+            outcomeStatus = 503
+            sha256Detail = {
+              sha256_claim: verified.claim,
+              sha256_ok: false,
+              sha256_error: 'unread',
+            }
           }
         }
       }
       const outcomeFields = auditFields(outcomeStatus, versions)
       auditEvent = await writeOutcome({
         ...outcomeFields,
-        change,
+        change: outcomeStatus === 422 ? EMPTY_AUDIT_CHANGE : change,
         detail: {
           ...outcomeFields.detail,
           ...sha256Detail,

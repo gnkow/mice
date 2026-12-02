@@ -147,6 +147,12 @@ describe('formatUploadErrorMessage', () => {
     const msg = formatUploadErrorMessage(new Error('NoChanges'))
     assert.match(msg, /already has the same content/i)
   })
+
+  it('rewrites hash_mismatch with no-override wording (#169)', () => {
+    const msg = formatUploadErrorMessage(new Error('hash_mismatch'))
+    assert.match(msg, /SHA-256 does not match/i)
+    assert.match(msg, /no override/i)
+  })
 })
 
 describe('sameOxenContentHash', () => {

@@ -8,7 +8,7 @@ import { isolatedAuth } from '../../src/packages/shared/lib/testSupport.js'
 /**
  * Seam: create claim → complete verifies SHA-256 on Outcome (#168).
  * Catches: claim accepted at create; digest recorded on Outcome; happy path only.
- * Misses: mismatch admin notify (#169); real oxen QUERY tar shape in prod.
+ * Misses: mismatch refusal (see uploadHashMismatch.http.test); real oxen QUERY tar shape.
  */
 const iso = isolatedAuth({ OXEN_UPSTREAM: 'http://oxen.invalid' })
 after(() => iso.restore())
