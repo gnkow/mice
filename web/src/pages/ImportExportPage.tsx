@@ -79,12 +79,22 @@ export function ImportExportPage() {
   function onExport(e: FormEvent) {
     e.preventDefault()
     void run(async () => {
-      const blob = await exportZip(namespace, repo, branch, exportPath.trim())
+      const { blob, pin, fromBranch } = await exportZip(
+        namespace,
+        repo,
+        branch,
+        exportPath.trim(),
+      )
+      const shortPin = pin.length > 12 ? `${pin.slice(0, 12)}` : pin
       const name = exportPath.trim()
-        ? `${repo}-${exportPath.trim().replace(/\//g, '-')}.zip`
-        : `${repo}-${branch}.zip`
+        ? `${repo}-${exportPath.trim().replace(/\//g, '-')}-${shortPin}.zip`
+        : `${repo}-${shortPin}.zip`
       triggerDownload(blob, name)
-      setInfo(`Downloaded ${name}`)
+      setInfo(
+        fromBranch
+          ? `Downloaded ${name} (Pin ${shortPin} from ${fromBranch})`
+          : `Downloaded ${name} (Pin ${shortPin})`,
+      )
     })
   }
 

@@ -1019,19 +1019,40 @@ export function indexDataFrame(
   )
 }
 
+/**
+ * Export a directory/repo archive at a frozen Pin (#178).
+ * Branch names resolve to the tip commit once (BFF also pins); commit ids pass through.
+ */
 export async function exportZip(
   namespace: string,
   repo: string,
-  branch: string,
+  branchOrPin: string,
   path = '',
   signal?: AbortSignal,
-): Promise<Blob> {
-  const resource = resourcePath(branch, path)
+): Promise<{ blob: Blob; pin: string; fromBranch?: string }> {
+  let pin = branchOrPin.trim()
+  let fromBranch: string | undefined
+  if (!looksLikeCommitId(pin)) {
+    const tip = await getBranch(namespace, repo, pin, signal)
+    const commitId = tip.branch?.commit_id?.trim() || ''
+    if (!commitId || !looksLikeCommitId(commitId)) {
+      throw new Error(`Could not resolve branch "${pin}" to a commit Pin for export`)
+    }
+    fromBranch = pin
+    pin = commitId.toLowerCase()
+  } else {
+    pin = pin.toLowerCase()
+  }
+  const resource = resourcePath(pin, path)
   const res = await oxenFetch<Response>(
     `${repoBase(namespace, repo)}/export/download/${resource}`,
     { signal, raw: true },
   )
-  return res.blob()
+  return {
+    blob: await res.blob(),
+    pin,
+    ...(fromBranch ? { fromBranch } : {}),
+  }
 }
 
 export function importFromUrl(

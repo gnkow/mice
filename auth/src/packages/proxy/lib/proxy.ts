@@ -35,8 +35,10 @@ import {
   finalizeProxiedRepoCreate,
   markStaleAfterProxiedTipWrite,
   recordAclBypassRead,
+  resolveProxiedBranchTip,
   stampRepositoryIdOnRepoDetail,
 } from './proxyEffects.js'
+import { pinExportDownloadPath, resolveExportPin } from './exportPin.js'
 import {
   mapDisplayRequestToPhysical,
   mapPhysicalResponseToDisplay,
@@ -529,13 +531,52 @@ export async function proxyToOxen(
       { status: 403, headers: { 'content-type': 'application/json' } },
     )
   }
-  const upstreamPath = mapped.path
+  let upstreamPath = mapped.path
   let upstreamBody: typeof body = mapped.body !== undefined ? mapped.body : body
   const createdPhysical: PhysicalRepoRef | null = mapped.createdPhysical
   const initialCommitMessage = mapped.initialCommitMessage
   const createBranches = mapped.createBranches
   /** Physical ids of the repo the request targets (before-state of a delete). */
   const physicalRepo = mapped.physicalRepo
+  /** Frozen commit Pin for archive export (#178) — set when action is export. */
+  let exportPin: string | undefined
+  let exportPinFromBranch: string | undefined
+
+  // Pin-then-export: resolve branch tip once, stream that commit (not a moving tip).
+  if (classified.action === 'export' && ns && repo) {
+    const revision =
+      typeof classified.detail?.branch === 'string'
+        ? classified.detail.branch
+        : undefined
+    const resolved = await resolveExportPin({
+      revision,
+      resolveBranchTip: (branch) => resolveProxiedBranchTip(ns, repo, branch),
+    })
+    if (!resolved.ok) {
+      return new Response(
+        JSON.stringify({
+          status: 'error',
+          status_message: 'bad_request',
+          error: { detail: resolved.error, code: 'export_pin_unresolved' },
+        }),
+        { status: 400, headers: { 'content-type': 'application/json' } },
+      )
+    }
+    const pinned = pinExportDownloadPath(upstreamPath, resolved.pin)
+    if (!pinned) {
+      return new Response(
+        JSON.stringify({
+          status: 'error',
+          status_message: 'bad_request',
+          error: { detail: 'Export path could not be pinned', code: 'export_pin_path' },
+        }),
+        { status: 400, headers: { 'content-type': 'application/json' } },
+      )
+    }
+    upstreamPath = pinned
+    exportPin = resolved.pin
+    exportPinFromBranch = resolved.fromBranch
+  }
 
   /** AuthZ settings snapshot for proxied `repo.metadata` (fail-closed when the repo is missing). */
   let metadataBefore: Record<string, unknown> | undefined
@@ -923,6 +964,12 @@ export async function proxyToOxen(
   // Body may have been rewritten (namespace ACL filter / lineage buffer).
   if (typeof responseBody === 'string') {
     resHeaders.delete('content-length')
+  }
+  if (exportPin) {
+    resHeaders.set('x-mice-export-pin', exportPin)
+    if (exportPinFromBranch) {
+      resHeaders.set('x-mice-export-from-branch', exportPinFromBranch)
+    }
   }
 
   return new Response(responseBody, {
