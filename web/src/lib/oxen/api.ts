@@ -1057,17 +1057,46 @@ function formatExportInfo(
 
 export { formatExportInfo }
 
+export type ExportPrepareProgress = {
+  phase: 'prepare' | 'ready'
+  bytesDone: number
+  bytesTotal: number | null
+  status: string
+}
+
+type PrepareResponse = {
+  status: string
+  prepare: {
+    id: string
+    status: string
+    pin: string
+    root: string
+    bytes_done: number
+    bytes_total: number | null
+    size_bytes: number | null
+    download_path: string | null
+    from_branch?: string
+    error?: string | null
+  }
+  manifest?: ExportManifest
+}
+
 /**
- * Export a directory/repo archive at a frozen Pin (#178) with completeness
- * manifest (#179). Branch names resolve to the tip commit once; commit ids pass through.
+ * Prepare then download a Pin-frozen archive (#178–#182).
+ * Polls prepare progress; triggers a browser download of the ready URL (no blob buffer).
  */
 export async function exportZip(
   namespace: string,
   repo: string,
   branchOrPin: string,
   path = '',
-  signal?: AbortSignal,
-): Promise<{ blob: Blob; pin: string; fromBranch?: string; manifest?: ExportManifest }> {
+  opts?: {
+    signal?: AbortSignal
+    onProgress?: (p: ExportPrepareProgress) => void
+    filename?: string
+  },
+): Promise<{ pin: string; fromBranch?: string; manifest?: ExportManifest; downloadPath: string }> {
+  const signal = opts?.signal
   let pin = branchOrPin.trim()
   let fromBranch: string | undefined
   if (!looksLikeCommitId(pin)) {
@@ -1082,16 +1111,52 @@ export async function exportZip(
     pin = pin.toLowerCase()
   }
   const resource = resourcePath(pin, path)
-  const res = await oxenFetch<Response>(
-    `${repoBase(namespace, repo)}/export/download/${resource}`,
-    { signal, raw: true },
+  const started = await oxenFetch<PrepareResponse>(
+    `${repoBase(namespace, repo)}/export/prepare/${resource}`,
+    { method: 'POST', signal },
   )
-  const manifest =
-    decodeExportManifestHeader(res.headers.get('x-mice-export-manifest')) ??
-    undefined
+  let prepare = started.prepare
+  let manifest = started.manifest
+  opts?.onProgress?.({
+    phase: prepare.status === 'ready' ? 'ready' : 'prepare',
+    bytesDone: prepare.bytes_done,
+    bytesTotal: prepare.bytes_total,
+    status: prepare.status,
+  })
+  const deadline = Date.now() + 60 * 60 * 1000
+  while (prepare.status !== 'ready' && prepare.status !== 'failed') {
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+    if (Date.now() > deadline) throw new Error('Export prepare timed out')
+    await new Promise((r) => setTimeout(r, 400))
+    const polled = await oxenFetch<PrepareResponse>(
+      `${repoBase(namespace, repo)}/export/prepare/${encodeURIComponent(prepare.id)}`,
+      { signal },
+    )
+    prepare = polled.prepare
+    if (polled.manifest) manifest = polled.manifest
+    opts?.onProgress?.({
+      phase: prepare.status === 'ready' ? 'ready' : 'prepare',
+      bytesDone: prepare.bytes_done,
+      bytesTotal: prepare.bytes_total,
+      status: prepare.status,
+    })
+  }
+  if (prepare.status === 'failed') {
+    throw new Error(prepare.error || 'Export prepare failed')
+  }
+  const downloadPath =
+    prepare.download_path ||
+    `${repoBase(namespace, repo)}/export/download/${resource}`
+  const shortPin = (manifest?.pin ?? pin).slice(0, 12)
+  const filename =
+    opts?.filename ||
+    (path.trim()
+      ? `${repo}-${path.trim().replace(/\//g, '-')}-${shortPin}.zip`
+      : `${repo}-${shortPin}.zip`)
+  triggerDownloadUrl(downloadPath, filename)
   return {
-    blob: await res.blob(),
     pin: manifest?.pin ?? pin,
+    downloadPath,
     ...(fromBranch ? { fromBranch } : {}),
     ...(manifest ? { manifest } : {}),
   }
@@ -1214,6 +1279,17 @@ export function triggerDownload(blob: Blob, filename: string) {
   a.download = filename
   a.click()
   URL.revokeObjectURL(url)
+}
+
+/** Navigate-style download for session-authenticated URLs (prepared export). */
+export function triggerDownloadUrl(url: string, filename: string) {
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  a.rel = 'noopener'
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
 }
 
 export function getVersionFileMetadata(

@@ -9,7 +9,6 @@ import {
   formatExportInfo,
   getFileMetadata,
   mergeWorkspace,
-  triggerDownload,
   uploadFile,
   uploadLargeFile,
   uploadLargeFileToBranch,
@@ -546,17 +545,31 @@ export function ManageFilesMenu({
   function onExport(e: FormEvent) {
     e.preventDefault()
     void run(async () => {
-      const { blob, pin, fromBranch, manifest } = await exportZip(
+      const shortHint = exportPath.trim()
+        ? `${repo}-${exportPath.trim().replace(/\//g, '-')}`
+        : repo
+      const { pin, fromBranch, manifest } = await exportZip(
         namespace,
         repo,
         branch,
         exportPath.trim(),
+        {
+          filename: `${shortHint}.zip`,
+          onProgress: (p) =>
+            setProgress({
+              phase: 'chunks',
+              bytesSent: p.bytesDone,
+              totalBytes: p.bytesTotal ?? Math.max(p.bytesDone, 1),
+              chunksDone: 0,
+              chunksTotal: 0,
+            }),
+        },
       )
       const shortPin = pin.length > 12 ? pin.slice(0, 12) : pin
       const name = exportPath.trim()
         ? `${repo}-${exportPath.trim().replace(/\//g, '-')}-${shortPin}.zip`
         : `${repo}-${shortPin}.zip`
-      triggerDownload(blob, name)
+      setProgress(null)
       setInfo(formatExportInfo(name, pin, fromBranch, manifest))
       setModal(null)
     })

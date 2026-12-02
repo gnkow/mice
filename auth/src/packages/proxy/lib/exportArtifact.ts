@@ -7,7 +7,7 @@
  *   3. MICE-EXPORT-CHECKSUM.sha256 — SHA-256 hex of (manifest bytes || payload bytes)
  *
  * Truncated downloads fail verification (missing EOCD / checksum mismatch).
- * Durable ranged storage is #182.
+ * Ranged resume uses exportRange + exportPreparedStore (#182).
  */
 
 import { createHash } from 'node:crypto'

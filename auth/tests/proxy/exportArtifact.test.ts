@@ -13,7 +13,7 @@ import { buildExportManifest } from '../../src/packages/proxy/lib/exportManifest
 /**
  * Seam: prepared export artifact layout + checksum (#181).
  * Catches: manifest-first order; trailing checksum; truncate fails verify.
- * Misses: proxy streaming / ranged prepared store (#182).
+ * Misses: ranged resume HTTP (#182).
  */
 describe('buildPreparedExportArtifact (#181)', () => {
   const manifest = buildExportManifest({

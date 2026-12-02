@@ -47,6 +47,10 @@ import {
 import { acquireDataDirLock, currentClock, env, oidcConfigured } from './packages/shared/index.js'
 import { deleteOxenIncompleteVersion } from './packages/proxy/lib/oxenIncompleteVersion.js'
 import {
+  recoverPreparedExportsFromDisk,
+  startPreparedExportSweeper,
+} from './packages/proxy/lib/exportPreparedStore.js'
+import {
   initAuditOutage,
   initExportAlert,
   initUploadHashMismatchAlert,
@@ -166,6 +170,9 @@ export async function boot(): Promise<void> {
   })
 
   const app = createApp()
+
+  recoverPreparedExportsFromDisk()
+  startPreparedExportSweeper()
 
   startNotificationWorker()
   resumeQueuedJobs().catch((e: unknown) => console.error('[mice-auth] resume queued jobs failed', e))

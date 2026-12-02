@@ -52,15 +52,19 @@ import {
 import {
   EXPORT_ARTIFACT_CONTENT_TYPE,
   EXPORT_ARTIFACT_HEADER,
-  buildPreparedExportArtifact,
 } from './exportArtifact.js'
+import { planPreparedExportRange } from './exportRange.js'
 import {
-  alertBulkExport,
-  decideExportAlerts,
-  exportAlertThresholds,
-  exportAuditDetail,
-  recordExportRate,
-} from '../../audit/index.js'
+  findReadyPreparedExport,
+  getPreparedExportById,
+  openPreparedExportStream,
+  preparedExportStoreKey,
+} from './exportPreparedStore.js'
+import {
+  preparedExportPublicStatus,
+  startExportPrepare,
+} from './exportPrepare.js'
+import { Readable } from 'node:stream'
 import {
   mapDisplayRequestToPhysical,
   mapPhysicalResponseToDisplay,
@@ -310,7 +314,10 @@ export async function proxyToOxen(
   let linkedSha256Claim: string | undefined
   const skipTransferAudit = transferPlan.mode === 'skip'
 
-  if (mutating && !skipTransferAudit) {
+  // Export prepare/download is not an Intent↔Outcome mutation (#182).
+  const skipExportMutationAudit = classified.action === 'export'
+
+  if (mutating && !skipTransferAudit && !skipExportMutationAudit) {
     try {
       if (transferPlan.mode === 'link_outcome') {
         linkedIntentId = transferPlan.intentId
@@ -568,12 +575,73 @@ export async function proxyToOxen(
   /** Byte estimate from oxen dir listing when Content-Length is absent (#180). */
   let exportBytesEstimate = 0
 
-  // Pin-then-export: resolve branch tip once, stream that commit (not a moving tip).
+  // Prepared export (#181/#182): prepare → disk → ranged download (no in-memory buffer).
   if (classified.action === 'export' && ns && repo) {
+    const listNs = physicalRepo?.namespaceId ?? ns
+    const listRepo = physicalRepo?.repositoryId ?? repo
+
+    if (typeof classified.detail?.prepareId === 'string') {
+      const rec = getPreparedExportById(classified.detail.prepareId)
+      if (!rec) {
+        return new Response(
+          JSON.stringify({
+            status: 'error',
+            status_message: 'not_found',
+            error: { detail: 'Prepared export not found', code: 'export_prepare_missing' },
+          }),
+          { status: 404, headers: { 'content-type': 'application/json' } },
+        )
+      }
+      return new Response(JSON.stringify({ status: 'ok', prepare: preparedExportPublicStatus(rec) }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    }
+
     const revision =
       typeof classified.detail?.branch === 'string'
         ? classified.detail.branch
         : undefined
+
+    if (classified.detail?.prepare === true) {
+      const template = upstreamPath.includes('/export/prepare/')
+        ? upstreamPath.replace('/export/prepare/', '/export/download/')
+        : upstreamPath
+      const started = await startExportPrepare({
+        user,
+        via,
+        namespace: ns,
+        repo,
+        listNamespace: listNs,
+        listRepo,
+        upstreamPathTemplate: template,
+        revision,
+        auditBase: (status) => auditFields(status),
+      })
+      if (!started.ok) {
+        return new Response(JSON.stringify(started.body), {
+          status: started.status,
+          headers: { 'content-type': 'application/json', ...(started.headers ?? {}) },
+        })
+      }
+      return new Response(
+        JSON.stringify({
+          status: 'ok',
+          prepare: preparedExportPublicStatus(started.record),
+          manifest: started.manifest,
+        }),
+        {
+          status: started.record.status === 'ready' ? 200 : 202,
+          headers: {
+            'content-type': 'application/json',
+            [EXPORT_MANIFEST_HEADER]: encodeExportManifestHeader(started.manifest),
+            'x-mice-export-pin': started.manifest.pin,
+          },
+        },
+      )
+    }
+
+    // Download: resolve pin + manifest, serve from disk or require prepare.
     const resolved = await resolveExportPin({
       revision,
       resolveBranchTip: (branch) => resolveProxiedBranchTip(ns, repo, branch),
@@ -602,10 +670,7 @@ export async function proxyToOxen(
     upstreamPath = pinned
     exportPin = resolved.pin
     exportPinFromBranch = resolved.fromBranch
-
     const exportRoot = exportRootFromPinnedPath(upstreamPath)
-    const listNs = physicalRepo?.namespaceId ?? ns
-    const listRepo = physicalRepo?.repositoryId ?? repo
     try {
       const resolvedManifest = await resolveExportManifest({
         namespace: listNs,
@@ -637,8 +702,6 @@ export async function proxyToOxen(
         { status: 503, headers: { 'content-type': 'application/json' } },
       )
     }
-    // Until #181 prepares a filtered archive, withhold the zip when paths were omitted
-    // so denied files are never silently included.
     if (exportManifest.omitted.length > 0) {
       const headers = new Headers({
         'content-type': 'application/json',
@@ -660,6 +723,93 @@ export async function proxyToOxen(
         { status: 409, headers },
       )
     }
+
+    const storeKey = preparedExportStoreKey({
+      namespace: ns,
+      repo,
+      pin: exportManifest.pin,
+      root: exportRoot,
+      manifestDigest: digestExportManifest(exportManifest),
+    })
+    let ready = findReadyPreparedExport(storeKey)
+    if (!ready) {
+      const started = await startExportPrepare({
+        user,
+        via,
+        namespace: ns,
+        repo,
+        listNamespace: listNs,
+        listRepo,
+        upstreamPathTemplate: upstreamPath,
+        revision: exportManifest.pin,
+        auditBase: (status) => auditFields(status),
+      })
+      if (!started.ok) {
+        return new Response(JSON.stringify(started.body), {
+          status: started.status,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      ready = started.record.status === 'ready' ? started.record : null
+      if (!ready) {
+        return new Response(
+          JSON.stringify({
+            status: 'error',
+            status_message: 'conflict',
+            error: {
+              detail: 'Prepared export is not ready; poll prepare status then retry download',
+              code: 'export_prepare_required',
+              prepare: preparedExportPublicStatus(started.record),
+            },
+            prepare: preparedExportPublicStatus(started.record),
+          }),
+          {
+            status: 409,
+            headers: {
+              'content-type': 'application/json',
+              [EXPORT_MANIFEST_HEADER]: encodeExportManifestHeader(exportManifest),
+              'x-mice-export-pin': exportManifest.pin,
+            },
+          },
+        )
+      }
+    }
+
+    const total = ready.sizeBytes ?? 0
+    const plan = planPreparedExportRange(total, c.req.header('range'))
+    const resHeaders = new Headers({
+      'content-type': EXPORT_ARTIFACT_CONTENT_TYPE,
+      [EXPORT_ARTIFACT_HEADER]: '1',
+      [EXPORT_MANIFEST_HEADER]: encodeExportManifestHeader(exportManifest),
+      'x-mice-export-pin': exportManifest.pin,
+      'accept-ranges': plan.headers['accept-ranges'],
+      'content-length': plan.headers['content-length'],
+    })
+    if (plan.headers['content-range']) {
+      resHeaders.set('content-range', plan.headers['content-range'])
+    }
+    if (exportPinFromBranch) {
+      resHeaders.set('x-mice-export-from-branch', exportPinFromBranch)
+    }
+    if (plan.status === 416) {
+      return new Response(null, { status: 416, headers: resHeaders })
+    }
+    const opened = openPreparedExportStream(ready.id, plan.start, plan.end)
+    if (!opened) {
+      return new Response(
+        JSON.stringify({
+          status: 'error',
+          status_message: 'unavailable',
+          error: { detail: 'Prepared export file missing', code: 'export_prepare_missing' },
+        }),
+        { status: 503, headers: { 'content-type': 'application/json' } },
+      )
+    }
+    return new Response(Readable.toWeb(opened.stream) as unknown as BodyInit, {
+      status: plan.status,
+      statusText: plan.status === 206 ? 'Partial Content' : 'OK',
+      headers: resHeaders,
+    })
   }
 
   /** AuthZ settings snapshot for proxied `repo.metadata` (fail-closed when the repo is missing). */
@@ -1049,81 +1199,6 @@ export async function proxyToOxen(
   if (typeof responseBody === 'string') {
     resHeaders.delete('content-length')
   }
-  if (exportPin) {
-    resHeaders.set('x-mice-export-pin', exportPin)
-    if (exportPinFromBranch) {
-      resHeaders.set('x-mice-export-from-branch', exportPinFromBranch)
-    }
-  }
-  if (exportManifest) {
-    resHeaders.set(EXPORT_MANIFEST_HEADER, encodeExportManifestHeader(exportManifest))
-  }
-
-  // #181 / Q20: wrap oxen zip as prepared artifact (manifest → payload → checksum).
-  let preparedExportBytes = 0
-  if (upstream.ok && exportManifest && responseBody != null) {
-    const payload =
-      responseBody === upstream.body
-        ? new Uint8Array(await upstream.arrayBuffer())
-        : new Uint8Array(await new Response(responseBody).arrayBuffer())
-    const artifact = buildPreparedExportArtifact(exportManifest, payload)
-    responseBody = Buffer.from(artifact)
-    preparedExportBytes = artifact.byteLength
-    resHeaders.set('content-type', EXPORT_ARTIFACT_CONTENT_TYPE)
-    resHeaders.set(EXPORT_ARTIFACT_HEADER, '1')
-    resHeaders.set('content-length', String(preparedExportBytes))
-  }
-
-  // #180 / Q5: best-effort audit of successful archive exports (size + manifest digest).
-  if (upstream.ok && exportManifest && exportPin && ns && repo) {
-    const sizeBytes =
-      preparedExportBytes > 0
-        ? preparedExportBytes
-        : (() => {
-            const sizeHeader = upstream.headers.get('content-length')
-            const fromHeader =
-              sizeHeader && /^\d+$/.test(sizeHeader) ? Number(sizeHeader) : 0
-            return fromHeader > 0 ? fromHeader : exportBytesEstimate
-          })()
-    const manifestDigest = digestExportManifest(exportManifest)
-    const thresholds = exportAlertThresholds()
-    const rateHits = recordExportRate({
-      actorKey: `${user.iss}|${user.sub}`,
-      at: Date.now(),
-      windowMs: thresholds.rateWindowMs,
-    })
-    const { alertSize, alertRate } = decideExportAlerts({
-      sizeBytes,
-      rateHits,
-      thresholds,
-    })
-    const detail = exportAuditDetail({
-      pin: exportPin,
-      sizeBytes,
-      manifestDigest,
-      fileCount: exportManifest.file_count,
-      omittedCount: exportManifest.omitted.length,
-      fromBranch: exportPinFromBranch,
-      alertSize,
-      alertRate,
-    })
-    await appendAudit({
-      ...auditFields(upstream.status),
-      action: 'export',
-      change: EMPTY_AUDIT_CHANGE,
-      detail,
-    })
-    await alertBulkExport({
-      namespace: ns,
-      repo,
-      pin: exportPin,
-      sizeBytes,
-      rateHits,
-      alertSize,
-      alertRate,
-    })
-  }
-
   return new Response(responseBody, {
     status: upstream.status,
     statusText: upstream.statusText,

@@ -1,13 +1,16 @@
 import '../../src/db/testSchema.js'
 import assert from 'node:assert/strict'
 import { after, afterEach, beforeEach, describe, it } from 'node:test'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { Hono } from 'hono'
 import { isolatedAuth } from '../../src/packages/shared/lib/testSupport.js'
+import { prepareExportUntilReady } from './exportPrepareHelper.js'
 
 /**
- * Seam: export returns prepared artifact (#181).
+ * Seam: export returns prepared artifact (#181/#182).
  * Catches: content-type + header; manifest-first body; truncated body fails verify.
- * Misses: ranged prepared download (#182).
  */
 const iso = isolatedAuth({ OXEN_UPSTREAM: 'http://oxen.invalid' })
 after(() => iso.restore())
@@ -21,6 +24,9 @@ const {
   parseStoreZipEntries,
   verifyPreparedExportArtifact,
 } = await import('../../src/packages/proxy/lib/exportArtifact.js')
+const { resetPreparedExportStore } = await import(
+  '../../src/packages/proxy/lib/exportPreparedStore.js'
+)
 const { preparePrincipal } = await import('../../src/packages/authz/lib/authz.js')
 const { createNamespaceAuthz } = await import('../../src/packages/authz/lib/authzNamespaceStore.js')
 const { setRepoCollaborator } = await import('../../src/packages/authz/lib/authzCollaboratorStore.js')
@@ -37,6 +43,7 @@ const ZIP = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 9, 8, 7])
 let restoreUpstream: () => void = () => {}
 
 beforeEach(() => {
+  resetPreparedExportStore({ rootDir: mkdtempSync(join(tmpdir(), 'mice-export-')) })
   restoreUpstream = setUpstreamFetch(async (url) => {
     const href = String(url)
     if (href.includes('/branches/')) {
@@ -66,7 +73,10 @@ beforeEach(() => {
     })
   })
 })
-afterEach(() => restoreUpstream())
+afterEach(() => {
+  restoreUpstream()
+  resetPreparedExportStore()
+})
 
 function appFor(user: typeof reader) {
   const app = new Hono()
@@ -74,14 +84,13 @@ function appFor(user: typeof reader) {
   return app
 }
 
-describe('export prepared artifact HTTP (#181)', () => {
+describe('export prepared artifact HTTP (#181/#182)', () => {
   it('returns a verifiable prepared artifact with manifest first', async () => {
     const headers = await iso.sessionHeaders(reader)
     const app = appFor(reader)
-    const res = await app.request(`/api/repos/artns/r/export/download/${PIN}`, {
-      method: 'GET',
-      headers,
-    })
+    const path = `/api/repos/artns/r/export/download/${PIN}`
+    await prepareExportUntilReady(app, path, headers)
+    const res = await app.request(path, { method: 'GET', headers })
     assert.equal(res.status, 200)
     assert.equal(res.headers.get('content-type'), EXPORT_ARTIFACT_CONTENT_TYPE)
     assert.equal(res.headers.get(EXPORT_ARTIFACT_HEADER), '1')
@@ -97,10 +106,9 @@ describe('export prepared artifact HTTP (#181)', () => {
   it('truncated download body fails verification', async () => {
     const headers = await iso.sessionHeaders(reader)
     const app = appFor(reader)
-    const res = await app.request(`/api/repos/artns/r/export/download/${PIN}`, {
-      method: 'GET',
-      headers,
-    })
+    const path = `/api/repos/artns/r/export/download/${PIN}`
+    await prepareExportUntilReady(app, path, headers)
+    const res = await app.request(path, { method: 'GET', headers })
     assert.equal(res.status, 200)
     const body = new Uint8Array(await res.arrayBuffer())
     const truncated = body.subarray(0, Math.floor(body.length * 0.4))

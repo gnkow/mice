@@ -1,8 +1,12 @@
 import '../../src/db/testSchema.js'
 import assert from 'node:assert/strict'
 import { after, afterEach, beforeEach, describe, it } from 'node:test'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { Hono } from 'hono'
 import { isolatedAuth } from '../../src/packages/shared/lib/testSupport.js'
+import { prepareExportUntilReady } from './exportPrepareHelper.js'
 
 /**
  * Seam: export resolves Pin before oxen download (#178).
@@ -16,6 +20,9 @@ const { proxyToOxen, setUpstreamFetch } = await import('../../src/packages/proxy
 const { preparePrincipal } = await import('../../src/packages/authz/lib/authz.js')
 const { createNamespaceAuthz } = await import('../../src/packages/authz/lib/authzNamespaceStore.js')
 const { setRepoCollaborator } = await import('../../src/packages/authz/lib/authzCollaboratorStore.js')
+const { resetPreparedExportStore } = await import(
+  '../../src/packages/proxy/lib/exportPreparedStore.js'
+)
 
 const reader = iso.person('export-pin-reader')
 await preparePrincipal(iso.admin)
@@ -29,6 +36,7 @@ let restoreUpstream: () => void = () => {}
 let upstreamUrls: string[] = []
 
 beforeEach(() => {
+  resetPreparedExportStore({ rootDir: mkdtempSync(join(tmpdir(), 'mice-export-')) })
   upstreamUrls = []
   restoreUpstream = setUpstreamFetch(async (url) => {
     const href = String(url)
@@ -51,7 +59,10 @@ beforeEach(() => {
     })
   })
 })
-afterEach(() => restoreUpstream())
+afterEach(() => {
+  restoreUpstream()
+  resetPreparedExportStore()
+})
 
 function appFor(user: typeof reader) {
   const app = new Hono()
@@ -63,10 +74,9 @@ describe('export Pin HTTP (#178)', () => {
   it('resolves a branch name to a Pin before streaming export', async () => {
     const headers = await iso.sessionHeaders(reader)
     const app = appFor(reader)
-    const res = await app.request('/api/repos/pinns/r/export/download/main/data', {
-      method: 'GET',
-      headers,
-    })
+    const path = '/api/repos/pinns/r/export/download/main/data'
+    await prepareExportUntilReady(app, path, headers)
+    const res = await app.request(path, { method: 'GET', headers })
     assert.equal(res.status, 200, await res.text())
     assert.equal(res.headers.get('x-mice-export-pin'), PIN)
     assert.equal(res.headers.get('x-mice-export-from-branch'), 'main')
@@ -79,10 +89,9 @@ describe('export Pin HTTP (#178)', () => {
   it('exports an explicit commit id without a branch tip lookup', async () => {
     const headers = await iso.sessionHeaders(reader)
     const app = appFor(reader)
-    const res = await app.request(`/api/repos/pinns/r/export/download/${PIN}`, {
-      method: 'GET',
-      headers,
-    })
+    const path = `/api/repos/pinns/r/export/download/${PIN}`
+    await prepareExportUntilReady(app, path, headers)
+    const res = await app.request(path, { method: 'GET', headers })
     assert.equal(res.status, 200, await res.text())
     assert.equal(res.headers.get('x-mice-export-pin'), PIN)
     assert.equal(res.headers.get('x-mice-export-from-branch'), null)

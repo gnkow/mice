@@ -181,6 +181,33 @@ export function classifyPath(method: string, pathname: string): PathClassificati
       }
     }
 
+    // Bulk archive export prepare (#182): POST …/export/prepare/{rev}/…
+    // Status: GET …/export/prepare/{uuid}
+    if (rest[0] === 'export' && rest[1] === 'prepare') {
+      const third = rest[2] ? safeDecode(rest[2]) : undefined
+      if (m === 'POST' && third) {
+        const filePath = rest.slice(3).map(safeDecode).join('/')
+        return {
+          action: 'export',
+          ...scoped,
+          recognized: true,
+          detail: {
+            prepare: true,
+            branch: third,
+            ...(filePath ? { path: filePath } : {}),
+          },
+        }
+      }
+      if (isRead && third) {
+        return {
+          action: 'export',
+          ...scoped,
+          recognized: true,
+          detail: { prepareId: third },
+        }
+      }
+    }
+
     // Bulk archive export: GET …/export/download/{resource…} — separate export action (#164).
     if (rest[0] === 'export' && rest[1] === 'download' && isRead) {
       const branch = rest[2] ? safeDecode(rest[2]) : undefined

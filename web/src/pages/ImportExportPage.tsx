@@ -51,6 +51,11 @@ export function ImportExportPage() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [info, setInfo] = useState<string | null>(null)
+  const [exportProgress, setExportProgress] = useState<{
+    bytesDone: number
+    bytesTotal: number | null
+    status: string
+  } | null>(null)
 
   const base = `/n/${encodeURIComponent(namespace)}/r/${encodeURIComponent(repo)}`
 
@@ -80,20 +85,31 @@ export function ImportExportPage() {
   function onExport(e: FormEvent) {
     e.preventDefault()
     void run(async () => {
-      const { blob, pin, fromBranch, manifest } = await exportZip(
+      setExportProgress({ bytesDone: 0, bytesTotal: null, status: 'queued' })
+      const shortHint = exportPath.trim()
+        ? `${repo}-${exportPath.trim().replace(/\//g, '-')}`
+        : repo
+      const { pin, fromBranch, manifest } = await exportZip(
         namespace,
         repo,
         branch,
         exportPath.trim(),
+        {
+          filename: `${shortHint}.zip`,
+          onProgress: (p) =>
+            setExportProgress({
+              bytesDone: p.bytesDone,
+              bytesTotal: p.bytesTotal,
+              status: p.status,
+            }),
+        },
       )
       const shortPin = pin.length > 12 ? `${pin.slice(0, 12)}` : pin
       const name = exportPath.trim()
         ? `${repo}-${exportPath.trim().replace(/\//g, '-')}-${shortPin}.zip`
         : `${repo}-${shortPin}.zip`
-      triggerDownload(blob, name)
-      setInfo(
-        formatExportInfo(name, pin, fromBranch, manifest),
-      )
+      setExportProgress(null)
+      setInfo(formatExportInfo(name, pin, fromBranch, manifest))
     })
   }
 
@@ -257,6 +273,32 @@ export function ImportExportPage() {
               <button className="btn" type="submit" disabled={busy}>
                 <ActionDownload size={14} aria-hidden="true" className="button-label-icon" />Download zip
               </button>
+              {exportProgress ? (
+                <div className="muted small" data-testid="export-prepare-progress">
+                  Preparing export… {exportProgress.status}
+                  {exportProgress.bytesTotal != null && exportProgress.bytesTotal > 0
+                    ? ` (${Math.min(100, Math.round((100 * exportProgress.bytesDone) / exportProgress.bytesTotal))}%)`
+                    : exportProgress.bytesDone > 0
+                      ? ` (${exportProgress.bytesDone} bytes)`
+                      : ''}
+                  <div
+                    role="progressbar"
+                    aria-valuenow={
+                      exportProgress.bytesTotal && exportProgress.bytesTotal > 0
+                        ? Math.min(
+                            100,
+                            Math.round(
+                              (100 * exportProgress.bytesDone) / exportProgress.bytesTotal,
+                            ),
+                          )
+                        : undefined
+                    }
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-label="Export prepare progress"
+                  />
+                </div>
+              ) : null}
             </form>
           </section>
 

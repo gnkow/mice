@@ -1,8 +1,12 @@
 import '../../src/db/testSchema.js'
 import assert from 'node:assert/strict'
 import { after, afterEach, beforeEach, describe, it } from 'node:test'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { Hono } from 'hono'
 import { isolatedAuth } from '../../src/packages/shared/lib/testSupport.js'
+import { prepareExportUntilReady } from './exportPrepareHelper.js'
 
 /**
  * Seam: export attaches completeness manifest (#179).
@@ -21,6 +25,9 @@ const {
 const { preparePrincipal } = await import('../../src/packages/authz/lib/authz.js')
 const { createNamespaceAuthz } = await import('../../src/packages/authz/lib/authzNamespaceStore.js')
 const { setRepoCollaborator } = await import('../../src/packages/authz/lib/authzCollaboratorStore.js')
+const { resetPreparedExportStore } = await import(
+  '../../src/packages/proxy/lib/exportPreparedStore.js'
+)
 
 const reader = iso.person('export-manifest-reader')
 await preparePrincipal(iso.admin)
@@ -34,6 +41,7 @@ let restoreUpstream: () => void = () => {}
 let restoreGate: () => void = () => {}
 
 beforeEach(() => {
+  resetPreparedExportStore({ rootDir: mkdtempSync(join(tmpdir(), 'mice-export-')) })
   restoreGate = () => {}
   restoreUpstream = setUpstreamFetch(async (url) => {
     const href = String(url)
@@ -73,6 +81,7 @@ beforeEach(() => {
 afterEach(() => {
   restoreUpstream()
   restoreGate()
+  resetPreparedExportStore()
 })
 
 function appFor(user: typeof reader) {
@@ -85,10 +94,9 @@ describe('export manifest HTTP (#179)', () => {
   it('attaches a manifest with Pin and file counts on export', async () => {
     const headers = await iso.sessionHeaders(reader)
     const app = appFor(reader)
-    const res = await app.request(`/api/repos/manifns/r/export/download/${PIN}`, {
-      method: 'GET',
-      headers,
-    })
+    const path = `/api/repos/manifns/r/export/download/${PIN}`
+    await prepareExportUntilReady(app, path, headers)
+    const res = await app.request(path, { method: 'GET', headers })
     assert.equal(res.status, 200, await res.text())
     const raw = res.headers.get(EXPORT_MANIFEST_HEADER)
     assert.ok(raw, 'missing export manifest header')

@@ -1,8 +1,12 @@
 import '../../src/db/testSchema.js'
 import assert from 'node:assert/strict'
 import { after, afterEach, beforeEach, describe, it } from 'node:test'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { Hono } from 'hono'
 import { isolatedAuth } from '../../src/packages/shared/lib/testSupport.js'
+import { prepareExportUntilReady } from './exportPrepareHelper.js'
 
 /**
  * Seam: successful export is audited; size threshold alerts (#180).
@@ -21,6 +25,9 @@ const {
   initExportAlert,
   resetExportRateWindow,
 } = await import('../../src/packages/audit/lib/exportAudit.js')
+const { resetPreparedExportStore } = await import(
+  '../../src/packages/proxy/lib/exportPreparedStore.js'
+)
 
 const reader = iso.person('export-audit-reader')
 await preparePrincipal(iso.admin)
@@ -35,6 +42,7 @@ let restoreUpstream: () => void = () => {}
 let notified: unknown[] = []
 
 beforeEach(() => {
+  resetPreparedExportStore({ rootDir: mkdtempSync(join(tmpdir(), 'mice-export-')) })
   notified = []
   resetExportRateWindow()
   process.env.EXPORT_ALERT_SIZE_BYTES = '5'
@@ -80,6 +88,7 @@ afterEach(() => {
   delete process.env.EXPORT_ALERT_SIZE_BYTES
   delete process.env.EXPORT_ALERT_RATE_COUNT
   resetExportRateWindow()
+  resetPreparedExportStore()
 })
 
 function appFor(user: typeof reader) {
@@ -92,10 +101,9 @@ describe('export audit HTTP (#180)', () => {
   it('appends an audit event with size and manifest digest', async () => {
     const headers = await iso.sessionHeaders(reader)
     const app = appFor(reader)
-    const res = await app.request(`/api/repos/expaudit/r/export/download/${PIN}`, {
-      method: 'GET',
-      headers,
-    })
+    const path = `/api/repos/expaudit/r/export/download/${PIN}`
+    await prepareExportUntilReady(app, path, headers)
+    const res = await app.request(path, { method: 'GET', headers })
     assert.equal(res.status, 200, await res.text())
     const preparedSize = Number(res.headers.get('content-length'))
     assert.ok(preparedSize > ZIP.byteLength)
@@ -118,15 +126,12 @@ describe('export audit HTTP (#180)', () => {
   it('notifies admins when the size threshold trips', async () => {
     const headers = await iso.sessionHeaders(reader)
     const app = appFor(reader)
-    const res = await app.request(`/api/repos/expaudit/r/export/download/${PIN}`, {
-      method: 'GET',
-      headers,
-    })
-    assert.equal(res.status, 200, await res.text())
+    const path = `/api/repos/expaudit/r/export/download/${PIN}`
+    await prepareExportUntilReady(app, path, headers)
     assert.equal(notified.length, 1)
     const event = notified[0] as { category: string; summary: string }
     assert.equal(event.category, 'security')
-    assert.match(event.summary, /size 5/)
+    assert.match(event.summary, /size \d+/)
   })
 
   it('audits prepared artifact size when upstream Content-Length is absent', async () => {
@@ -153,10 +158,9 @@ describe('export audit HTTP (#180)', () => {
     process.env.EXPORT_ALERT_SIZE_BYTES = '0'
     const headers = await iso.sessionHeaders(reader)
     const app = appFor(reader)
-    const res = await app.request(`/api/repos/expaudit/r/export/download/${PIN}`, {
-      method: 'GET',
-      headers,
-    })
+    const path = `/api/repos/expaudit/r/export/download/${PIN}`
+    await prepareExportUntilReady(app, path, headers)
+    const res = await app.request(path, { method: 'GET', headers })
     assert.equal(res.status, 200, await res.text())
     const preparedSize = Number(res.headers.get('content-length'))
     assert.ok(preparedSize > ZIP.byteLength)
