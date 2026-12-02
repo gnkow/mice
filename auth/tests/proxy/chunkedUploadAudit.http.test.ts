@@ -7,7 +7,7 @@ import { isolatedAuth } from '../../src/packages/shared/lib/testSupport.js'
 /**
  * Seam: create→chunks→complete audit shape (#167).
  * Catches: Intent at create with upload_id; no events on chunk; Outcome linked at complete.
- * Misses: abandon TTL (#171); SHA-256 on Outcome (#168).
+ * Misses: abandon TTL (see uploadAbandon.http.test); SHA-256 (see uploadSha256.http.test).
  */
 const iso = isolatedAuth({ OXEN_UPSTREAM: 'http://oxen.invalid' })
 after(() => iso.restore())

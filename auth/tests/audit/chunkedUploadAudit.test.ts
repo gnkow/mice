@@ -10,7 +10,7 @@ import {
 /**
  * Seam: chunked-upload audit plan (#167).
  * Catches: create→open Intent; chunk→skip; complete→link Outcome; missing Intent fallback.
- * Misses: proxy wiring; abandon TTL (#171).
+ * Misses: proxy wiring (see HTTP); abandon sweep (see uploadAbandon.test).
  */
 describe('planTransferAudit (#167)', () => {
   it('skips chunk PUTs', async () => {

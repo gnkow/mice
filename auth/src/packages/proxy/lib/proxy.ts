@@ -300,11 +300,10 @@ export async function proxyToOxen(
             ...(createSha256Claim ? { sha256_claim: createSha256Claim } : {}),
           },
         })
+        // Remember only after oxen create succeeds — failed creates get an Outcome
+        // here and must not linger for abandon TTL (#171).
         if (transferPlan.mode === 'open_intent') {
           openIntentKey = transferPlan.key
-          await rememberUploadIntent(transferPlan.key, intent.id, undefined, {
-            sha256Claim: createSha256Claim,
-          })
         }
       }
     } catch (err) {
@@ -734,6 +733,11 @@ export async function proxyToOxen(
     const versions = datasetVersions.after(upstream, buffered)
     // Create Intent stays open until complete (#167) — Outcome only on failure here.
     const deferSuccessOutcome = Boolean(openIntentKey && upstream.ok)
+    if (deferSuccessOutcome && openIntentKey && intent) {
+      await rememberUploadIntent(openIntentKey, intent.id, undefined, {
+        sha256Claim: createSha256Claim,
+      })
+    }
     let auditEvent: AuditEvent | null | undefined
     if (!deferSuccessOutcome) {
       let change: AuditChange

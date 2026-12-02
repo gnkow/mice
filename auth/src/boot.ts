@@ -2,11 +2,15 @@ import { serve } from '@hono/node-server'
 import { createApp } from './app.js'
 import { closeMainDatabase, openMainDatabase } from './db/database.js'
 import {
+  DEFAULT_UPLOAD_ABANDON_TTL_MS,
   appendAudit,
+  appendOutcome,
   initAudit,
   listAllAuditEvents,
   setAuditObserver,
   startAuditVerifySchedule,
+  startUploadAbandonSchedule,
+  uploadIntentStore,
 } from './packages/audit/index.js'
 import {
   assertIdpAssurance,
@@ -40,7 +44,8 @@ import {
   startCrossStoreIntegritySchedule,
   verifyAndRecordReleaseManifest,
 } from './packages/platform/index.js'
-import { acquireDataDirLock, env, oidcConfigured } from './packages/shared/index.js'
+import { acquireDataDirLock, currentClock, env, oidcConfigured } from './packages/shared/index.js'
+import { deleteOxenIncompleteVersion } from './packages/proxy/lib/oxenIncompleteVersion.js'
 import { initAuditOutage, initUploadHashMismatchAlert } from './packages/audit/index.js'
 import { listInstanceAdmins } from './packages/authz/index.js'
 import { emitNotification } from './packages/notifications/index.js'
@@ -119,6 +124,18 @@ export async function boot(): Promise<void> {
   {
     startCrossStoreIntegritySchedule()
   }
+  startUploadAbandonSchedule({
+    // Dev: set UPLOAD_ABANDON_TTL_MS / UPLOAD_ABANDON_POLL_MS short to exercise the sweep.
+    intervalMs: Number(process.env.UPLOAD_ABANDON_POLL_MS ?? 5 * 60 * 1000),
+    deps: {
+      store: uploadIntentStore(),
+      now: () => currentClock.now(),
+      ttlMs: Number(process.env.UPLOAD_ABANDON_TTL_MS ?? DEFAULT_UPLOAD_ABANDON_TTL_MS),
+      appendOutcome,
+      cleanupChunks: deleteOxenIncompleteVersion,
+      systemActor: { sub: 'system', iss: 'mice', email: 'system@mice', name: 'Mice' },
+    },
+  })
   startInstancePermissionExpirySchedule({
     audit: async (event) => {
       await appendAudit({

@@ -2,15 +2,26 @@
  * Deep module: Intent at create / Outcome at complete for chunked uploads (#167).
  *
  * Chunk PUTs are not independent audited mutations — they ride under the upload id
- * recorded on the create Intent. Callers inject a store so tests stay in-memory and
- * production can durable-ize later (#171 abandon TTL).
+ * recorded on the create Intent. Callers inject a store so tests stay in-memory;
+ * #171 abandon TTL lists expired opens and takes them for audited cleanup.
  *
  * #168: optional client SHA-256 claim rides with the open Intent until complete.
  */
 
+import { currentClock } from '../../shared/index.js'
+
 export type UploadIntentRecord = {
   intentId: string
+  /** Epoch ms when the create Intent was remembered (TTL base for #171). */
+  openedAt: number
   /** Lowercase hex claim from create; verified at complete (#168). */
+  sha256Claim?: string
+}
+
+export type ExpiredUploadEntry = {
+  key: string
+  intentId: string
+  openedAt: number
   sha256Claim?: string
 }
 
@@ -18,6 +29,11 @@ export type UploadIntentStore = {
   remember(key: string, record: UploadIntentRecord): void | Promise<void>
   /** Remove and return the open Intent for this upload (complete / abandon). */
   take(key: string): UploadIntentRecord | null | Promise<UploadIntentRecord | null>
+  /** Open uploads past TTL (does not remove — caller `take`s). */
+  listExpired(
+    now: number,
+    ttlMs: number,
+  ): ExpiredUploadEntry[] | Promise<ExpiredUploadEntry[]>
 }
 
 /** In-process adapter — fine for single-BFF tests; replace for multi-instance. */
@@ -31,6 +47,20 @@ export function createMemoryUploadIntentStore(): UploadIntentStore {
       const record = map.get(key) ?? null
       if (record) map.delete(key)
       return record
+    },
+    listExpired(now, ttlMs) {
+      const out: ExpiredUploadEntry[] = []
+      if (!(ttlMs > 0)) return out
+      for (const [key, record] of map) {
+        if (!(record.openedAt > 0) || record.openedAt + ttlMs > now) continue
+        out.push({
+          key,
+          intentId: record.intentId,
+          openedAt: record.openedAt,
+          ...(record.sha256Claim ? { sha256Claim: record.sha256Claim } : {}),
+        })
+      }
+      return out
     },
   }
 }
@@ -48,6 +78,19 @@ export function uploadIntentStore(): UploadIntentStore {
 
 export function uploadAuditKey(namespace: string, repo: string, uploadId: string): string {
   return `${namespace}/${repo}/${uploadId}`
+}
+
+/** Inverse of {@link uploadAuditKey} (`namespace/repo/uploadId`). */
+export function parseUploadAuditKey(
+  key: string,
+): { namespace: string; repo: string; uploadId: string } | null {
+  const parts = key.split('/').filter(Boolean)
+  if (parts.length < 3) return null
+  const uploadId = parts[parts.length - 1]!
+  const repo = parts[parts.length - 2]!
+  const namespace = parts.slice(0, -2).join('/')
+  if (!namespace || !repo || !uploadId) return null
+  return { namespace, repo, uploadId }
 }
 
 export type TransferAuditPlan =
@@ -104,15 +147,16 @@ export async function planTransferAudit(input: {
   }
 }
 
-/** After a successful create Intent append. */
+/** After a successful create (Intent stays open until complete / abandon). */
 export async function rememberUploadIntent(
   key: string,
   intentId: string,
   store: UploadIntentStore = activeStore,
-  opts?: { sha256Claim?: string },
+  opts?: { sha256Claim?: string; openedAt?: number },
 ): Promise<void> {
   await store.remember(key, {
     intentId,
+    openedAt: opts?.openedAt ?? currentClock.now(),
     ...(opts?.sha256Claim ? { sha256Claim: opts.sha256Claim } : {}),
   })
 }

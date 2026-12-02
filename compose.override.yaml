@@ -14,6 +14,7 @@ services:
       SESSION_COOKIE_NAME: mice_session
       # Instance admins only. `mice_user` / `partner` are seeded as `user`, not admin.
       AUTHZ_BOOTSTRAP_ADMINS: ${AUTHZ_BOOTSTRAP_ADMINS:-mice_admin@mice.com}
+      # Optional abandon-TTL manual test (#171): UPLOAD_ABANDON_TTL_MS / UPLOAD_ABANDON_POLL_MS
 
   web:
     dns:

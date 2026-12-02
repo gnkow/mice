@@ -60,6 +60,7 @@ export { replayAuditQueryIndex, verifyAuditQueryIndex } from './lib/auditQueryIn
 export { carryFromIntent, orphanIntents } from './lib/auditIntentOutcome.js'
 export {
   createMemoryUploadIntentStore,
+  parseUploadAuditKey,
   planTransferAudit,
   rememberUploadIntent,
   uploadAuditKey,
@@ -67,10 +68,26 @@ export {
   useUploadIntentStore,
 } from './lib/chunkedUploadAudit.js'
 export type {
+  ExpiredUploadEntry,
   TransferAuditPlan,
   UploadIntentRecord,
   UploadIntentStore,
 } from './lib/chunkedUploadAudit.js'
+export {
+  DEFAULT_UPLOAD_ABANDON_TTL_MS,
+  UPLOAD_ABANDONED_FAILURE_CLASS,
+  abandonOutcomeDetail,
+  isUploadExpired,
+  startUploadAbandonSchedule,
+  sweepAbandonedUploads,
+} from './lib/uploadAbandon.js'
+export type {
+  AbandonScheduleDeps,
+  AbandonSweepDeps,
+  AbandonSweepResult,
+  ChunkCleanupRef,
+  ChunkCleanupResult,
+} from './lib/uploadAbandon.js'
 export {
   parseClientSha256Claim,
   sha256HexOf,
