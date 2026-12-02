@@ -107,6 +107,17 @@ export {
   initUploadHashMismatchAlert,
 } from './lib/uploadHashMismatch.js'
 export type { HashMismatchNotifyEvent } from './lib/uploadHashMismatch.js'
+export {
+  alertBulkExport,
+  bulkExportNotification,
+  decideExportAlerts,
+  exportAlertThresholds,
+  exportAuditDetail,
+  initExportAlert,
+  recordExportRate,
+  resetExportRateWindow,
+} from './lib/exportAudit.js'
+export type { ExportAlertNotifyEvent, ExportAuditDetail } from './lib/exportAudit.js'
 export { intentReasonFields } from './lib/auditReasonFields.js'
 
 // --- query / export ---

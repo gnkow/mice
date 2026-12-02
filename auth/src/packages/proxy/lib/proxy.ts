@@ -8,6 +8,7 @@ import type { SessionUser } from '../../authentication/principal.js'
 import { actorFromUser } from '../../audit/index.js'
 import {
   alertUploadHashMismatch,
+  appendAudit,
   appendIntent,
   appendOutcome,
   hashMismatchOutcomeDetail,
@@ -41,12 +42,20 @@ import {
 import { pinExportDownloadPath, resolveExportPin } from './exportPin.js'
 import {
   EXPORT_MANIFEST_HEADER,
+  digestExportManifest,
   encodeExportManifestHeader,
   exportRootFromPinnedPath,
   listOxenExportDir,
   resolveExportManifest,
   type ExportManifest,
 } from './exportManifest.js'
+import {
+  alertBulkExport,
+  decideExportAlerts,
+  exportAlertThresholds,
+  exportAuditDetail,
+  recordExportRate,
+} from '../../audit/index.js'
 import {
   mapDisplayRequestToPhysical,
   mapPhysicalResponseToDisplay,
@@ -551,6 +560,8 @@ export async function proxyToOxen(
   let exportPinFromBranch: string | undefined
   /** Completeness manifest (#179) — Pin, counts, omitted/denied paths. */
   let exportManifest: ExportManifest | undefined
+  /** Byte estimate from oxen dir listing when Content-Length is absent (#180). */
+  let exportBytesEstimate = 0
 
   // Pin-then-export: resolve branch tip once, stream that commit (not a moving tip).
   if (classified.action === 'export' && ns && repo) {
@@ -591,7 +602,7 @@ export async function proxyToOxen(
     const listNs = physicalRepo?.namespaceId ?? ns
     const listRepo = physicalRepo?.repositoryId ?? repo
     try {
-      exportManifest = await resolveExportManifest({
+      const resolvedManifest = await resolveExportManifest({
         namespace: listNs,
         repo: listRepo,
         pin: resolved.pin,
@@ -606,6 +617,8 @@ export async function proxyToOxen(
             fetchImpl: getUpstreamFetch(),
           }),
       })
+      exportManifest = resolvedManifest.manifest
+      exportBytesEstimate = resolvedManifest.bytesEstimate
     } catch {
       return new Response(
         JSON.stringify({
@@ -1039,6 +1052,50 @@ export async function proxyToOxen(
   }
   if (exportManifest) {
     resHeaders.set(EXPORT_MANIFEST_HEADER, encodeExportManifestHeader(exportManifest))
+  }
+
+  // #180 / Q5: best-effort audit of successful archive exports (size + manifest digest).
+  if (upstream.ok && exportManifest && exportPin && ns && repo) {
+    const sizeHeader = upstream.headers.get('content-length')
+    const fromHeader = sizeHeader && /^\d+$/.test(sizeHeader) ? Number(sizeHeader) : 0
+    const sizeBytes = fromHeader > 0 ? fromHeader : exportBytesEstimate
+    const manifestDigest = digestExportManifest(exportManifest)
+    const thresholds = exportAlertThresholds()
+    const rateHits = recordExportRate({
+      actorKey: `${user.iss}|${user.sub}`,
+      at: Date.now(),
+      windowMs: thresholds.rateWindowMs,
+    })
+    const { alertSize, alertRate } = decideExportAlerts({
+      sizeBytes,
+      rateHits,
+      thresholds,
+    })
+    const detail = exportAuditDetail({
+      pin: exportPin,
+      sizeBytes,
+      manifestDigest,
+      fileCount: exportManifest.file_count,
+      omittedCount: exportManifest.omitted.length,
+      fromBranch: exportPinFromBranch,
+      alertSize,
+      alertRate,
+    })
+    await appendAudit({
+      ...auditFields(upstream.status),
+      action: 'export',
+      change: EMPTY_AUDIT_CHANGE,
+      detail,
+    })
+    await alertBulkExport({
+      namespace: ns,
+      repo,
+      pin: exportPin,
+      sizeBytes,
+      rateHits,
+      alertSize,
+      alertRate,
+    })
   }
 
   return new Response(responseBody, {

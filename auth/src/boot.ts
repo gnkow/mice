@@ -46,7 +46,11 @@ import {
 } from './packages/platform/index.js'
 import { acquireDataDirLock, currentClock, env, oidcConfigured } from './packages/shared/index.js'
 import { deleteOxenIncompleteVersion } from './packages/proxy/lib/oxenIncompleteVersion.js'
-import { initAuditOutage, initUploadHashMismatchAlert } from './packages/audit/index.js'
+import {
+  initAuditOutage,
+  initExportAlert,
+  initUploadHashMismatchAlert,
+} from './packages/audit/index.js'
 import { listInstanceAdmins } from './packages/authz/index.js'
 import { emitNotification } from './packages/notifications/index.js'
 import { initWorkspaces } from './packages/workspaces/index.js'
@@ -72,6 +76,7 @@ export async function boot(): Promise<void> {
 
   initAuditOutage({ notify: emitNotification, listAdmins: listInstanceAdmins })
   initUploadHashMismatchAlert({ notify: emitNotification, listAdmins: listInstanceAdmins })
+  initExportAlert({ notify: emitNotification, listAdmins: listInstanceAdmins })
   initWorkspaces({ getJob, getSessionRecord, listSessions })
   setGroupIssuerOverride(() => {
     try {

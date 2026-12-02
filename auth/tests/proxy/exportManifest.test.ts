@@ -4,6 +4,7 @@ import {
   buildExportManifest,
   classifyExportPaths,
   decodeExportManifestHeader,
+  digestExportManifest,
   encodeExportManifestHeader,
   exportRootFromPinnedPath,
 } from '../../src/packages/proxy/lib/exportManifest.js'
@@ -47,6 +48,18 @@ describe('buildExportManifest (#179)', () => {
     })
     const encoded = encodeExportManifestHeader(manifest)
     assert.deepEqual(decodeExportManifestHeader(encoded), manifest)
+  })
+
+  it('digests the canonical manifest for audit (#180)', () => {
+    const manifest = buildExportManifest({
+      pin: 'c'.repeat(32),
+      root: '',
+      included: ['a.txt'],
+      omitted: [],
+    })
+    const digest = digestExportManifest(manifest)
+    assert.match(digest, /^[0-9a-f]{64}$/)
+    assert.equal(digestExportManifest(manifest), digest)
   })
 })
 

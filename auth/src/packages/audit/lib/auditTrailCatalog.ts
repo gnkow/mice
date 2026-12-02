@@ -183,6 +183,13 @@ const ENTRIES: readonly AuditTrailEntry[] = [
   e('workspace.retry', 'always', 'hide', 'Prep retry'),
   e('job.sync', 'always', 'hide', 'Job metadata sync chatter'),
   e('acl_bypass_read', 'always', 'hide', 'Auditor ACL bypass read volume'),
+  e(
+    'export',
+    'always',
+    'show',
+    // #180 / Q5: every archive export is evidence (size + manifest digest); not Intent-gated.
+    'Bulk archive export (size + completeness manifest digest)',
+  ),
   e('versions.query', 'always', 'hide', 'Read-only dataset probe'),
   e('announcement.create', 'always', 'hide', 'Instance UX'),
   e('announcement.update', 'always', 'hide', 'Instance UX'),

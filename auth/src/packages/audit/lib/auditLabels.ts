@@ -129,6 +129,7 @@ const CATALOGUE: Array<[string, string, string]> = [
   ['audit.break.acknowledge', 'Audit chain break acknowledged', 'Audit'],
   ['audit.visibility.update', 'Auditor audit visibility changed', 'Audit'],
   ['acl_bypass_read', 'Auditor ACL bypass read', 'Audit'],
+  ['export', 'Repository archive exported', 'Data transfer'],
   ['request.rejected', 'Request rejected', 'Audit'],
   ['request.cross_site_rejected', 'Cross-site request rejected', 'Audit'],
   ['versions.query', 'Dataset versions queried', 'Repositories'],
