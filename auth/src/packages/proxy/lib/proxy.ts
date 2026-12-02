@@ -50,6 +50,11 @@ import {
   type ExportManifest,
 } from './exportManifest.js'
 import {
+  EXPORT_ARTIFACT_CONTENT_TYPE,
+  EXPORT_ARTIFACT_HEADER,
+  buildPreparedExportArtifact,
+} from './exportArtifact.js'
+import {
   alertBulkExport,
   decideExportAlerts,
   exportAlertThresholds,
@@ -1054,11 +1059,32 @@ export async function proxyToOxen(
     resHeaders.set(EXPORT_MANIFEST_HEADER, encodeExportManifestHeader(exportManifest))
   }
 
+  // #181 / Q20: wrap oxen zip as prepared artifact (manifest → payload → checksum).
+  let preparedExportBytes = 0
+  if (upstream.ok && exportManifest && responseBody != null) {
+    const payload =
+      responseBody === upstream.body
+        ? new Uint8Array(await upstream.arrayBuffer())
+        : new Uint8Array(await new Response(responseBody).arrayBuffer())
+    const artifact = buildPreparedExportArtifact(exportManifest, payload)
+    responseBody = Buffer.from(artifact)
+    preparedExportBytes = artifact.byteLength
+    resHeaders.set('content-type', EXPORT_ARTIFACT_CONTENT_TYPE)
+    resHeaders.set(EXPORT_ARTIFACT_HEADER, '1')
+    resHeaders.set('content-length', String(preparedExportBytes))
+  }
+
   // #180 / Q5: best-effort audit of successful archive exports (size + manifest digest).
   if (upstream.ok && exportManifest && exportPin && ns && repo) {
-    const sizeHeader = upstream.headers.get('content-length')
-    const fromHeader = sizeHeader && /^\d+$/.test(sizeHeader) ? Number(sizeHeader) : 0
-    const sizeBytes = fromHeader > 0 ? fromHeader : exportBytesEstimate
+    const sizeBytes =
+      preparedExportBytes > 0
+        ? preparedExportBytes
+        : (() => {
+            const sizeHeader = upstream.headers.get('content-length')
+            const fromHeader =
+              sizeHeader && /^\d+$/.test(sizeHeader) ? Number(sizeHeader) : 0
+            return fromHeader > 0 ? fromHeader : exportBytesEstimate
+          })()
     const manifestDigest = digestExportManifest(exportManifest)
     const thresholds = exportAlertThresholds()
     const rateHits = recordExportRate({

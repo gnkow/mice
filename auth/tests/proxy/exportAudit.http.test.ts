@@ -97,6 +97,8 @@ describe('export audit HTTP (#180)', () => {
       headers,
     })
     assert.equal(res.status, 200, await res.text())
+    const preparedSize = Number(res.headers.get('content-length'))
+    assert.ok(preparedSize > ZIP.byteLength)
     const { events } = await queryAudit({ action: 'export', namespace: 'expaudit', limit: 10 })
     const hit = events.find((e) => e.repo === 'r' && e.detail && (e.detail as { pin?: string }).pin === PIN)
     assert.ok(hit, JSON.stringify(events.map((e) => ({ action: e.action, detail: e.detail }))))
@@ -106,7 +108,8 @@ describe('export audit HTTP (#180)', () => {
       file_count: number
       alert_size?: boolean
     }
-    assert.equal(detail.size_bytes, ZIP.byteLength)
+    // #181: audit size is the prepared artifact the client received.
+    assert.equal(detail.size_bytes, preparedSize)
     assert.match(detail.manifest_digest, /^[0-9a-f]{64}$/)
     assert.equal(detail.file_count, 1)
     assert.equal(detail.alert_size, true)
@@ -126,7 +129,7 @@ describe('export audit HTTP (#180)', () => {
     assert.match(event.summary, /size 5/)
   })
 
-  it('falls back to oxen dir size when Content-Length is absent', async () => {
+  it('audits prepared artifact size when upstream Content-Length is absent', async () => {
     restoreUpstream()
     restoreUpstream = setUpstreamFetch(async (url) => {
       const href = String(url)
@@ -155,9 +158,13 @@ describe('export audit HTTP (#180)', () => {
       headers,
     })
     assert.equal(res.status, 200, await res.text())
+    const preparedSize = Number(res.headers.get('content-length'))
+    assert.ok(preparedSize > ZIP.byteLength)
     const { events } = await queryAudit({ action: 'export', namespace: 'expaudit', limit: 20 })
     const hit = events.find(
-      (e) => (e.detail as { manifest_digest?: string; size_bytes?: number })?.size_bytes === 42,
+      (e) =>
+        (e.detail as { manifest_digest?: string; size_bytes?: number })?.size_bytes ===
+        preparedSize,
     )
     assert.ok(hit, JSON.stringify(events.map((e) => e.detail)))
   })
