@@ -8,6 +8,7 @@ import { fetchRepoPermissions } from '../lib/authzApi'
 import {
   downloadVersionsTarball,
   exportZip,
+  formatExportInfo,
   listBranches,
   triggerDownload,
   uploadFile,
@@ -79,7 +80,7 @@ export function ImportExportPage() {
   function onExport(e: FormEvent) {
     e.preventDefault()
     void run(async () => {
-      const { blob, pin, fromBranch } = await exportZip(
+      const { blob, pin, fromBranch, manifest } = await exportZip(
         namespace,
         repo,
         branch,
@@ -91,9 +92,7 @@ export function ImportExportPage() {
         : `${repo}-${shortPin}.zip`
       triggerDownload(blob, name)
       setInfo(
-        fromBranch
-          ? `Downloaded ${name} (Pin ${shortPin} from ${fromBranch})`
-          : `Downloaded ${name} (Pin ${shortPin})`,
+        formatExportInfo(name, pin, fromBranch, manifest),
       )
     })
   }

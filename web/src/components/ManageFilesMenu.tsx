@@ -6,6 +6,7 @@ import {
   createWorkspace,
   deleteWorkspace,
   exportZip,
+  formatExportInfo,
   getFileMetadata,
   mergeWorkspace,
   triggerDownload,
@@ -545,7 +546,7 @@ export function ManageFilesMenu({
   function onExport(e: FormEvent) {
     e.preventDefault()
     void run(async () => {
-      const { blob, pin, fromBranch } = await exportZip(
+      const { blob, pin, fromBranch, manifest } = await exportZip(
         namespace,
         repo,
         branch,
@@ -556,11 +557,7 @@ export function ManageFilesMenu({
         ? `${repo}-${exportPath.trim().replace(/\//g, '-')}-${shortPin}.zip`
         : `${repo}-${shortPin}.zip`
       triggerDownload(blob, name)
-      setInfo(
-        fromBranch
-          ? `Downloaded ${name} (Pin ${shortPin} from ${fromBranch})`
-          : `Downloaded ${name} (Pin ${shortPin})`,
-      )
+      setInfo(formatExportInfo(name, pin, fromBranch, manifest))
       setModal(null)
     })
   }

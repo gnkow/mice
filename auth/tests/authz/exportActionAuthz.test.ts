@@ -9,7 +9,7 @@ import { isolatedAuth } from '../../src/packages/shared/lib/testSupport.js'
  * Catches: interpretRequest export; predefined Read allow; custom Read without
  * export fine deny; HTTP proxy allow/deny.
  * Misses: size/rate alerts (#180); prepared export artifact (#181).
- * Note: successful export hits upstream twice after #178 (branch tip + download).
+ * Note: successful export hits upstream tip + dir list(s) + download after #178/#179.
  */
 const iso = isolatedAuth({ OXEN_UPSTREAM: 'http://oxen.invalid' })
 after(() => iso.restore())
@@ -52,12 +52,19 @@ beforeEach(() => {
   upstreamHits = 0
   restoreUpstream = setUpstreamFetch(async (url) => {
     upstreamHits += 1
-    if (String(url).includes('/branches/')) {
+    const href = String(url)
+    if (href.includes('/branches/')) {
       return new Response(
         JSON.stringify({
           status: 'ok',
           branch: { name: 'main', commit_id: 'a'.repeat(32) },
         }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )
+    }
+    if (href.includes('/dir/')) {
+      return new Response(
+        JSON.stringify({ status: 'success', entries: [], page_number: 1, total_pages: 1 }),
         { status: 200, headers: { 'content-type': 'application/json' } },
       )
     }
@@ -120,8 +127,8 @@ describe('export action authorize at Read (#164)', () => {
       headers: await iso.sessionHeaders(reader),
     })
     assert.equal(res.status, 200, await res.text())
-    // #178: tip resolve + pinned download
-    assert.equal(upstreamHits, 2)
+    // #178/#179: tip resolve + dir list + pinned download
+    assert.ok(upstreamHits >= 3, `expected ≥3 upstream hits, got ${upstreamHits}`)
   })
 
   it('refuses export for custom Read without export fine without hitting upstream', async () => {

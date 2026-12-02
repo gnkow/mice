@@ -7,7 +7,7 @@ import { isolatedAuth } from '../../src/packages/shared/lib/testSupport.js'
 /**
  * Seam: export resolves Pin before oxen download (#178).
  * Catches: branch→tip rewrite on upstream; explicit commit id passthrough.
- * Misses: prepared artifact / manifest (#179–#181).
+ * Misses: prepared artifact packaging (#181).
  */
 const iso = isolatedAuth({ OXEN_UPSTREAM: 'http://oxen.invalid' })
 after(() => iso.restore())
@@ -36,6 +36,12 @@ beforeEach(() => {
     if (href.includes('/branches/')) {
       return new Response(
         JSON.stringify({ status: 'ok', branch: { name: 'main', commit_id: PIN } }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )
+    }
+    if (href.includes('/dir/')) {
+      return new Response(
+        JSON.stringify({ status: 'success', entries: [], page_number: 1, total_pages: 1 }),
         { status: 200, headers: { 'content-type': 'application/json' } },
       )
     }

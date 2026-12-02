@@ -1019,9 +1019,47 @@ export function indexDataFrame(
   )
 }
 
+/** Completeness manifest from BFF export (#179 / Q6). */
+export type ExportManifest = {
+  format: string
+  pin: string
+  root: string
+  file_count: number
+  omitted: Array<{ path: string; reason: string; detail?: string }>
+}
+
+function decodeExportManifestHeader(value: string | null): ExportManifest | undefined {
+  if (!value) return undefined
+  try {
+    const pad = '='.repeat((4 - (value.length % 4)) % 4)
+    const b64 = (value + pad).replace(/-/g, '+').replace(/_/g, '/')
+    return JSON.parse(atob(b64)) as ExportManifest
+  } catch {
+    return undefined
+  }
+}
+
+function formatExportInfo(
+  name: string,
+  pin: string,
+  fromBranch: string | undefined,
+  manifest: ExportManifest | undefined,
+): string {
+  const shortPin = pin.length > 12 ? pin.slice(0, 12) : pin
+  const pinPart = fromBranch
+    ? `Pin ${shortPin} from ${fromBranch}`
+    : `Pin ${shortPin}`
+  if (!manifest) return `Downloaded ${name} (${pinPart})`
+  const omit =
+    manifest.omitted.length > 0 ? `, ${manifest.omitted.length} omitted` : ''
+  return `Downloaded ${name} (${pinPart}, ${manifest.file_count} files${omit})`
+}
+
+export { formatExportInfo }
+
 /**
- * Export a directory/repo archive at a frozen Pin (#178).
- * Branch names resolve to the tip commit once (BFF also pins); commit ids pass through.
+ * Export a directory/repo archive at a frozen Pin (#178) with completeness
+ * manifest (#179). Branch names resolve to the tip commit once; commit ids pass through.
  */
 export async function exportZip(
   namespace: string,
@@ -1029,7 +1067,7 @@ export async function exportZip(
   branchOrPin: string,
   path = '',
   signal?: AbortSignal,
-): Promise<{ blob: Blob; pin: string; fromBranch?: string }> {
+): Promise<{ blob: Blob; pin: string; fromBranch?: string; manifest?: ExportManifest }> {
   let pin = branchOrPin.trim()
   let fromBranch: string | undefined
   if (!looksLikeCommitId(pin)) {
@@ -1048,10 +1086,14 @@ export async function exportZip(
     `${repoBase(namespace, repo)}/export/download/${resource}`,
     { signal, raw: true },
   )
+  const manifest =
+    decodeExportManifestHeader(res.headers.get('x-mice-export-manifest')) ??
+    undefined
   return {
     blob: await res.blob(),
-    pin,
+    pin: manifest?.pin ?? pin,
     ...(fromBranch ? { fromBranch } : {}),
+    ...(manifest ? { manifest } : {}),
   }
 }
 

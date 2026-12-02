@@ -40,6 +40,14 @@ import {
 } from './proxyEffects.js'
 import { pinExportDownloadPath, resolveExportPin } from './exportPin.js'
 import {
+  EXPORT_MANIFEST_HEADER,
+  encodeExportManifestHeader,
+  exportRootFromPinnedPath,
+  listOxenExportDir,
+  resolveExportManifest,
+  type ExportManifest,
+} from './exportManifest.js'
+import {
   mapDisplayRequestToPhysical,
   mapPhysicalResponseToDisplay,
   type PhysicalRepoRef,
@@ -541,6 +549,8 @@ export async function proxyToOxen(
   /** Frozen commit Pin for archive export (#178) — set when action is export. */
   let exportPin: string | undefined
   let exportPinFromBranch: string | undefined
+  /** Completeness manifest (#179) — Pin, counts, omitted/denied paths. */
+  let exportManifest: ExportManifest | undefined
 
   // Pin-then-export: resolve branch tip once, stream that commit (not a moving tip).
   if (classified.action === 'export' && ns && repo) {
@@ -576,6 +586,62 @@ export async function proxyToOxen(
     upstreamPath = pinned
     exportPin = resolved.pin
     exportPinFromBranch = resolved.fromBranch
+
+    const exportRoot = exportRootFromPinnedPath(upstreamPath)
+    const listNs = physicalRepo?.namespaceId ?? ns
+    const listRepo = physicalRepo?.repositoryId ?? repo
+    try {
+      exportManifest = await resolveExportManifest({
+        namespace: listNs,
+        repo: listRepo,
+        pin: resolved.pin,
+        root: exportRoot,
+        listDir: (path) =>
+          listOxenExportDir({
+            upstreamBase: env.oxenUpstream,
+            namespace: listNs,
+            repo: listRepo,
+            pin: resolved.pin,
+            path,
+            fetchImpl: getUpstreamFetch(),
+          }),
+      })
+    } catch {
+      return new Response(
+        JSON.stringify({
+          status: 'error',
+          status_message: 'unavailable',
+          error: {
+            detail: 'Could not list export paths for the completeness manifest',
+            code: 'export_manifest_unavailable',
+          },
+        }),
+        { status: 503, headers: { 'content-type': 'application/json' } },
+      )
+    }
+    // Until #181 prepares a filtered archive, withhold the zip when paths were omitted
+    // so denied files are never silently included.
+    if (exportManifest.omitted.length > 0) {
+      const headers = new Headers({
+        'content-type': 'application/json',
+        [EXPORT_MANIFEST_HEADER]: encodeExportManifestHeader(exportManifest),
+        'x-mice-export-pin': exportManifest.pin,
+      })
+      if (exportPinFromBranch) headers.set('x-mice-export-from-branch', exportPinFromBranch)
+      return new Response(
+        JSON.stringify({
+          status: 'error',
+          status_message: 'conflict',
+          error: {
+            detail:
+              'Export omitted paths the caller cannot read; filtered archive requires a prepared artifact',
+            code: 'export_omitted_paths',
+            manifest: exportManifest,
+          },
+        }),
+        { status: 409, headers },
+      )
+    }
   }
 
   /** AuthZ settings snapshot for proxied `repo.metadata` (fail-closed when the repo is missing). */
@@ -970,6 +1036,9 @@ export async function proxyToOxen(
     if (exportPinFromBranch) {
       resHeaders.set('x-mice-export-from-branch', exportPinFromBranch)
     }
+  }
+  if (exportManifest) {
+    resHeaders.set(EXPORT_MANIFEST_HEADER, encodeExportManifestHeader(exportManifest))
   }
 
   return new Response(responseBody, {
