@@ -64,6 +64,10 @@
     {
       "number": 173,
       "comment": "Deep-manual ship (#173). Import/Export defaults to non-validated tips only; only-validated explains Branches + MR path; Tree empty-state links same. Unit resolveImportDestination; e2e F-173a/F-173b. Commit bda32f2. (#188 parallel path remains wontfix.)"
+    },
+    {
+      "number": 174,
+      "comment": "Deep-manual ship (#174). BFF scans zip import CD (+ inflate check) before oxen; refuses size/ratio/count/depth with audited 422. Caps in instance Upload limits Settings (Zip unpack tab); TRANSFER_ZIP_* seeds once. Migration 0026. Tests zipUnpackLimits.* + transferLimits. Commit 459f4fc."
     }
   ],
   "leave_open": [
