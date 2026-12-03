@@ -31,6 +31,10 @@ export type ZipUnpackLimitCode =
   | 'zip_uncompressed_too_large'
   | 'zip_ratio_too_high'
   | 'zip_malformed'
+  | 'zip_symlink'
+  | 'zip_absolute_path'
+  | 'zip_parent_path'
+  | 'zip_case_collision'
 
 export type ZipUnpackLimitDecision =
   | { allow: true; stats: ZipUnpackScanStats }
@@ -41,6 +45,10 @@ export type ZipUnpackLimitDecision =
       stats: ZipUnpackScanStats
       limit: number
       actual: number
+      /** Offending entry name when a special-entry rule fired (#175). */
+      entry?: string
+      /** Entry class for audit/UI (#175). */
+      entryClass?: 'symlink' | 'absolute_path' | 'parent_path' | 'case_collision'
     }
 
 export type ZipUnpackScanStats = {

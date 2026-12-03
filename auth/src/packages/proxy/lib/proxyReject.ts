@@ -193,7 +193,7 @@ export async function rejectBodyTooLarge(
   )
 }
 
-/** Zip unpack scan exceeded size/ratio/count/depth limits (#174). */
+/** Zip unpack scan exceeded size/ratio/count/depth limits or special entries (#174, #175). */
 export async function rejectZipUnpackLimits(
   user: SessionUser,
   via: AuditVia,
@@ -210,9 +210,15 @@ export async function rejectZipUnpackLimits(
       compressedBytes: number
       uncompressedBytes: number
     }
+    entry?: string
+    entryClass?: string
   },
   scope: { namespace?: string; repo?: string } = {},
 ): Promise<Response> {
+  const special =
+    decision.entryClass != null
+      ? { entry: decision.entry, entry_class: decision.entryClass }
+      : {}
   await appendAudit({
     actor: actorFromUser(user),
     via,
@@ -224,11 +230,12 @@ export async function rejectZipUnpackLimits(
     ...(scope.namespace ? { namespace: scope.namespace } : {}),
     ...(scope.repo ? { repo: scope.repo } : {}),
     detail: {
-      reason: 'zip_unpack_limits',
+      reason: decision.entryClass != null ? 'zip_special_entry' : 'zip_unpack_limits',
       code: decision.code,
       limit: decision.limit,
       actual: decision.actual,
       stats: decision.stats,
+      ...special,
     },
   })
   return new Response(
@@ -240,6 +247,7 @@ export async function rejectZipUnpackLimits(
         code: decision.code,
         limit: decision.limit,
         actual: decision.actual,
+        ...special,
       },
     }),
     { status: 422, headers: { 'content-type': 'application/json' } },

@@ -1,8 +1,9 @@
 /**
- * Streaming-minded zip unpack scan for #174.
+ * Streaming-minded zip unpack scan for #174 / #175.
  *
  * Walks the End of Central Directory → Central Directory for entry counts,
- * sizes, and path depth; for deflated entries with a suspicious declared ratio,
+ * sizes, path depth, and special entries (symlink / absolute / `..` / case
+ * collision); for deflated entries with a suspicious declared ratio,
  * inflateRaw against the local file data and refuse if the stream exceeds caps.
  *
  * Does not write files to disk — inflate into a size-capped sink only.
@@ -16,6 +17,11 @@ import {
   type ZipUnpackScanStats,
   zipEntryDepth,
 } from './zipUnpackLimits.js'
+import {
+  classifyZipSpecialEntry,
+  findZipCaseCollision,
+  zipSpecialCode,
+} from './zipSpecialEntries.js'
 
 const SIG_EOCD = 0x06054b50
 const SIG_CEN = 0x02014b50
@@ -31,6 +37,8 @@ type CenEntry = {
   uncompressedSize: number
   localHeaderOffset: number
   isDir: boolean
+  versionMadeBy: number
+  externalAttrs: number
 }
 
 function readU16(buf: Buffer, off: number): number {
@@ -70,12 +78,14 @@ function parseCentralDirectory(buf: Buffer): CenEntry[] | null {
 
   while (off + 46 <= end && entries.length < totalEntries) {
     if (readU32(buf, off) !== SIG_CEN) return null
+    const versionMadeBy = readU16(buf, off + 4)
     const method = readU16(buf, off + 10)
     const compressedSize = readU32(buf, off + 20)
     const uncompressedSize = readU32(buf, off + 24)
     const nameLen = readU16(buf, off + 28)
     const extraLen = readU16(buf, off + 30)
     const commentLen = readU16(buf, off + 32)
+    const externalAttrs = readU32(buf, off + 38)
     const localHeaderOffset = readU32(buf, off + 42)
     const nameStart = off + 46
     if (nameStart + nameLen > end) return null
@@ -88,6 +98,8 @@ function parseCentralDirectory(buf: Buffer): CenEntry[] | null {
       uncompressedSize,
       localHeaderOffset,
       isDir,
+      versionMadeBy,
+      externalAttrs,
     })
     off = nameStart + nameLen + extraLen + commentLen
   }
@@ -191,12 +203,32 @@ export function scanZipUnpackLimits(
   let maxDepth = 0
   let compressedBytes = 0
   let uncompressedBytes = 0
+  const fileNames: string[] = []
 
   for (const e of cen) {
+    const special = classifyZipSpecialEntry({
+      name: e.name,
+      versionMadeBy: e.versionMadeBy,
+      externalAttrs: e.externalAttrs,
+    })
+    if (special) {
+      return {
+        allow: false,
+        code: zipSpecialCode(special.entryClass),
+        detail: special.detail,
+        stats: emptyStats,
+        limit: 0,
+        actual: 0,
+        entry: e.name,
+        entryClass: special.entryClass,
+      }
+    }
+
     const depth = zipEntryDepth(e.name)
     if (depth > maxDepth) maxDepth = depth
     if (e.isDir) continue
 
+    fileNames.push(e.name)
     fileEntries++
     compressedBytes += e.compressedSize
     uncompressedBytes += e.uncompressedSize
@@ -273,6 +305,25 @@ export function scanZipUnpackLimits(
     } else if (e.method !== METHOD_STORED && e.method !== METHOD_DEFLATE) {
       // Unknown method — treat as opaque; still count declared sizes
       continue
+    }
+  }
+
+  const collision = findZipCaseCollision(fileNames)
+  if (collision) {
+    return {
+      allow: false,
+      code: 'zip_case_collision',
+      detail: `Zip entries "${collision.a}" and "${collision.b}" differ only by case`,
+      stats: {
+        entries: fileEntries,
+        maxDepth,
+        compressedBytes,
+        uncompressedBytes,
+      },
+      limit: 0,
+      actual: 0,
+      entry: collision.b,
+      entryClass: 'case_collision',
     }
   }
 
