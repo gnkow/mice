@@ -174,6 +174,17 @@ export type {
   TransferManifestKind,
 } from './lib/transferManifest.js'
 export {
+  buildCommitTransferManifest,
+  commitTreeLister,
+  deriveCommitTransferManifest,
+  useCommitTreeLister,
+} from './lib/commitTransferManifest.js'
+export type {
+  CommitTransferKind,
+  CommitTreeEntry,
+  CommitTreeLister,
+} from './lib/commitTransferManifest.js'
+export {
   buildTransferLineageOp,
   projectOutcomeWithTransferLineage,
 } from './lib/transferLineage.js'

@@ -204,6 +204,13 @@ const ENTRIES: readonly AuditTrailEntry[] = [
     // #167: Intent at create / Outcome at complete (chunks are silent) — must stay visible.
     'Chunked upload create→complete evidence (chunks are not separate events)',
   ),
+  e(
+    'transfer.clone',
+    'always',
+    'show',
+    // #187 / Q25: commit-level SHA-256 manifest after BFF-mediated clone.
+    'CLI clone commit-level transfer manifest',
+  ),
   e('request.rejected', 'always', 'hide', 'Malformed / policy refuse volume'),
   e('request.cross_site_rejected', 'always', 'hide', 'CSRF refuse volume'),
 ]

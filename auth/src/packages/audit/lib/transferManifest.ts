@@ -10,7 +10,13 @@ import { inflateRawSync } from 'node:zlib'
 
 export const TRANSFER_MANIFEST_SCHEMA = 'mice.transfer_manifest.v1' as const
 
-export type TransferManifestKind = 'chunked_upload' | 'zip_import'
+export type TransferManifestKind =
+  | 'chunked_upload'
+  | 'zip_import'
+  /** Oxen CLI push complete — commit tree digests (#186). */
+  | 'cli_push'
+  /** Oxen CLI clone complete — commit tree digests (#187). */
+  | 'cli_clone'
 
 export type TransferManifestFile = {
   path: string

@@ -69,6 +69,11 @@ export function classifyPath(method: string, pathname: string): PathClassificati
     const rest = parts.slice(4)
     const scoped = { namespace, repo }
 
+    // BFF-only CLI clone evidence (#187): POST …/clone/complete { commit_id }.
+    if (rest[0] === 'clone' && rest[1] === 'complete' && m === 'POST' && rest.length === 2) {
+      return { action: 'transfer.clone', ...scoped, recognized: true }
+    }
+
     {
       const transfer = classifyCommitsTransfer(m, rest)
       if (transfer === 'unclassified') {

@@ -14,7 +14,7 @@
  */
 
 import { randomBytes } from 'node:crypto'
-import { readFileSync, rmSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseArgs, parseScope, requireFlag } from './lib/args.mjs'
 import { api } from './lib/api.mjs'
@@ -63,6 +63,7 @@ import {
   oxenPush,
   oxenRestore,
   oxenVersion,
+  parseRemoteUrl,
   relWorkdir,
   rewriteArgsForBff,
   runOxenPassthrough,
@@ -1105,6 +1106,39 @@ async function main() {
       process.exitCode = 1
     } else if (!(await applyCreateMeta({ remote, token, type, id, patch: createMeta }))) {
       process.exitCode = 1
+    }
+  }
+
+  // After a successful clone through the BFF, record commit-level transfer evidence (#187).
+  if (code === 0 && args[0] === 'clone') {
+    const cloneUrl = args.find((a) => typeof a === 'string' && /:\/\//.test(a))
+    const parsed = cloneUrl ? parseRemoteUrl(cloneUrl) : null
+    const token = resolveToken()
+    const dest =
+      args.find(
+        (a, i) =>
+          i > 0 &&
+          typeof a === 'string' &&
+          !a.startsWith('-') &&
+          a !== cloneUrl &&
+          !/:\/\//.test(a),
+      ) || parsed?.repo
+    const root = dest ? findOxenRoot(dest) || (existsSync(dest) ? dest : null) : findOxenRoot()
+    const commit = root ? headCommit(root) : null
+    if (parsed?.namespace && parsed?.repo && commit && token) {
+      try {
+        await api(
+          remote,
+          token,
+          `/api/repos/${encodeURIComponent(parsed.namespace)}/${encodeURIComponent(parsed.repo)}/clone/complete`,
+          { method: 'POST', body: JSON.stringify({ commit_id: commit }) },
+        )
+      } catch (err) {
+        console.error(
+          `mice: clone finished, but transfer evidence failed: ${err instanceof Error ? err.message : err}`,
+        )
+        process.exitCode = 1
+      }
     }
   }
 

@@ -24,6 +24,8 @@ export const ACTION_MIN_ROLE: Record<string, RepoRole> = {
   'import.url': 'write',
   // Zip archive unpack into a branch tip (#163).
   'import.zip': 'write',
+  // CLI clone evidence — Read floor (#187); BFF-only, not forwarded to oxen.
+  'transfer.clone': 'read',
 }
 
 /**

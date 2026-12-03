@@ -127,6 +127,8 @@ export function authzActionForTransfer(
   auditAction: string,
 ): string {
   const m = method.toUpperCase()
+  // BFF-only clone evidence (#187) — keep Read-floor authz action.
+  if (auditAction === 'transfer.clone') return auditAction
   const rest = pathname.replace(/\/+$/, '').match(/^\/api\/repos\/[^/]+\/[^/]+\/(commits|versions)(\/.*)?$/)
   if (!rest) return auditAction
   if (rest[1] === 'versions' && m === 'QUERY' && !rest[2]) return 'versions.query'

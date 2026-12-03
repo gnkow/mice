@@ -17,6 +17,7 @@ import {
   cancelOpenUpload,
   commitUploadQuota,
   buildChunkedUploadManifest,
+  deriveCommitTransferManifest,
   hashMismatchOutcomeDetail,
   parseClientAssertedFileMeta,
   parseClientSha256Claim,
@@ -378,8 +379,10 @@ export async function proxyToOxen(
 
   // Export prepare/download is not an Intent↔Outcome mutation (#182).
   const skipExportMutationAudit = classified.action === 'export'
+  // Clone complete writes its own Intent↔Outcome after deriving the manifest (#187).
+  const skipCloneCompleteAudit = classified.action === 'transfer.clone'
 
-  if (mutating && !skipTransferAudit && !skipExportMutationAudit) {
+  if (mutating && !skipTransferAudit && !skipExportMutationAudit && !skipCloneCompleteAudit) {
     try {
       if (transferPlan.mode === 'link_outcome') {
         linkedIntentId = transferPlan.intentId
@@ -698,6 +701,108 @@ export async function proxyToOxen(
         status_message: 'resource_deleted',
         upload_id: quotaUploadId,
         chunks: canceled.chunks,
+      }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    )
+  }
+
+  // #187 / Q25: BFF-only clone complete — derive commit-level transfer manifest + Outcome.
+  if (classified.action === 'transfer.clone' && ns && repo) {
+    const bodyObj =
+      signatureBody && typeof signatureBody === 'object' && !Array.isArray(signatureBody)
+        ? (signatureBody as Record<string, unknown>)
+        : null
+    const commitRaw = bodyObj?.commit_id ?? bodyObj?.commitId ?? bodyObj?.commit
+    const commitId = typeof commitRaw === 'string' ? commitRaw.trim() : ''
+    if (!commitId) {
+      return new Response(
+        JSON.stringify({
+          status: 'error',
+          status_message: 'bad_request',
+          error: { detail: 'commit_id required', code: 'clone_commit_required' },
+        }),
+        { status: 400, headers: { 'content-type': 'application/json' } },
+      )
+    }
+    let cloneManifest: TransferManifest
+    try {
+      cloneManifest = await deriveCommitTransferManifest({
+        kind: 'cli_clone',
+        namespace: physicalRepo?.namespaceId ?? ns,
+        repo: physicalRepo?.repositoryId ?? repo,
+        commitId,
+      })
+    } catch (err) {
+      console.error('[mice-auth] clone transfer manifest failed', err)
+      return new Response(
+        JSON.stringify({
+          status: 'error',
+          status_message: 'unavailable',
+          error: {
+            detail: 'Could not derive commit transfer manifest for clone',
+            code: 'transfer_manifest_unavailable',
+          },
+        }),
+        { status: 503, headers: { 'content-type': 'application/json' } },
+      )
+    }
+    try {
+      const intent = await appendIntent({
+        ...auditFields(0),
+        action: 'transfer.clone',
+        detail: { commit_id: commitId },
+      })
+      const linked = await appendOutcomeWithTransferLineage(
+        intent.id,
+        {
+          ...auditFields(200),
+          change: EMPTY_AUDIT_CHANGE,
+          detail: {
+            commit_id: commitId,
+            ...transferManifestOutcomeDetail(cloneManifest),
+          },
+        },
+        {
+          namespace: ns,
+          repo,
+          actor: actorFromUser(user),
+          via,
+          commitId,
+          manifest: cloneManifest,
+        },
+      )
+      if (!linked) {
+        return new Response(
+          JSON.stringify({
+            status: 'error',
+            status_message: 'unavailable',
+            error: {
+              detail: 'Clone transfer lineage / Outcome projection failed',
+              code: 'transfer_lineage_failed',
+            },
+          }),
+          { status: 503, headers: { 'content-type': 'application/json' } },
+        )
+      }
+    } catch (err) {
+      if (err instanceof AuditDetailPolicyError) {
+        return new Response(
+          JSON.stringify({
+            status: 'error',
+            status_message: 'bad_request',
+            error: { detail: err.message, code: err.code },
+          }),
+          { status: 400, headers: { 'content-type': 'application/json' } },
+        )
+      }
+      return auditUnavailableResponse()
+    }
+    return new Response(
+      JSON.stringify({
+        status: 'ok',
+        status_message: 'resource_created',
+        commit_id: commitId,
+        file_count: cloneManifest.files.length,
       }),
       { status: 200, headers: { 'content-type': 'application/json' } },
     )
@@ -1486,6 +1591,60 @@ export async function proxyToOxen(
         zipTransferManifest
       ) {
         transferManifest = zipTransferManifest
+      } else if (
+        upstream.ok &&
+        outcomeStatus < 400 &&
+        classified.action === 'commit.publish' &&
+        ns &&
+        repo
+      ) {
+        // #186 / Q25: CLI push complete → commit-level SHA-256 transfer manifest.
+        const pushCommit =
+          (typeof classified.detail?.commit_id === 'string'
+            ? classified.detail.commit_id.trim()
+            : '') ||
+          (buffered
+            ? (() => {
+                try {
+                  return parseCommitIdFromJson(JSON.parse(buffered) as unknown) ?? ''
+                } catch {
+                  return ''
+                }
+              })()
+            : '')
+        if (pushCommit) {
+          try {
+            transferManifest = await deriveCommitTransferManifest({
+              kind: 'cli_push',
+              namespace: physicalRepo?.namespaceId ?? ns,
+              repo: physicalRepo?.repositoryId ?? repo,
+              commitId: pushCommit,
+            })
+            sha256Detail = { ...sha256Detail, commit_id: pushCommit }
+          } catch (err) {
+            console.error('[mice-auth] push transfer manifest failed', err)
+            await writeOutcome({
+              ...auditFields(503, versions),
+              change: EMPTY_AUDIT_CHANGE,
+              detail: {
+                ...auditFields(503).detail,
+                commit_id: pushCommit,
+                reason: 'transfer_manifest_unavailable',
+              },
+            })
+            return new Response(
+              JSON.stringify({
+                status: 'error',
+                status_message: 'unavailable',
+                error: {
+                  detail: 'Could not derive commit transfer manifest for push',
+                  code: 'transfer_manifest_unavailable',
+                },
+              }),
+              { status: 503, headers: { 'content-type': 'application/json' } },
+            )
+          }
+        }
       }
       const outcomeFields = auditFields(outcomeStatus, versions)
       const outcomePartial = {

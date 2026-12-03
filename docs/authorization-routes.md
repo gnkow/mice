@@ -71,8 +71,9 @@ Minimum roles below are collaborator floors (`hasRepoPermission`), except lifecy
 | `POST /api/repos/:ns/:repo/import/upload/**` | POST | `import.zip` | `import.zip` | write | Zip archive unpack onto a branch tip |
 | `POST /api/repos/:ns/:repo/import/**` (not `import/upload`) | POST | `import.url` | `import.url` | write | URL import — BFF refuses with `url_import_disabled` |
 | `GET /api/repos/:ns/:repo/export/download/**` | GET | `export` | `export` | read | Bulk archive download — default with Read; withholdable on custom roles |
+| `POST /api/repos/:ns/:repo/clone/complete` | POST | `transfer.clone` | `transfer.clone` | read | CLI clone evidence — BFF derives commit-level transfer manifest (not forwarded to oxen) |
 
-**Note**: `authzActionForPath` remaps transport paths for authorization. Uploads audit as `commit.upload`; `…/complete` audits as `commit.publish`. Both authorize as `push` (write). Zip import authorizes at Write. URL import is classified then refused (`403`, `url_import_disabled`) for every role. Export is a separate action (default with Read; custom Read without the `export` fine is refused). Unknown mutating paths are **rejected** (not audited as a catch-all operation).
+**Note**: `authzActionForPath` remaps transport paths for authorization. Uploads audit as `commit.upload`; `…/complete` audits as `commit.publish`. Both authorize as `push` (write). Zip import authorizes at Write. URL import is classified then refused (`403`, `url_import_disabled`) for every role. Export is a separate action (default with Read; custom Read without the `export` fine is refused). Clone complete stays Read-floor and is handled entirely by the BFF. Unknown mutating paths are **rejected** (not audited as a catch-all operation).
 
 ## Action Minimum Roles
 
@@ -94,6 +95,7 @@ The `ACTION_MIN_ROLE` table in `authzPathMap.ts` defines the minimum repo role p
 | `export` | read |
 | `import.url` | write |
 | `import.zip` | write |
+| `transfer.clone` | read |
 | `workspace.*` | write (prefix match via `ACTION_PREFIX_MIN_ROLE`) |
 
 `repo.create` appears in `ACTION_MIN_ROLE` so `interpretRequest` can label `POST /api/repos`, but **authorization ignores that floor** and uses the namespace create gate instead.
