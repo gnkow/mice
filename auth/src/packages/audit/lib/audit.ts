@@ -55,6 +55,7 @@ export {
   appendAudit,
   appendIntent,
   appendOutcome,
+  appendOutcomeWithTransferLineage,
   trackIntent,
   beginTrackedIntent,
   appendOutcomeFor,

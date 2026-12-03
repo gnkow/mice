@@ -8,6 +8,7 @@ export type LineageKind =
   | 'delete'
   | 'restore'
   | 'job'
+  | 'transfer'
 
 export type FileVersion = {
   namespace: string

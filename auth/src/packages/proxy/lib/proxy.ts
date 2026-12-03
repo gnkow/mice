@@ -11,6 +11,7 @@ import {
   appendAudit,
   appendIntent,
   appendOutcome,
+  appendOutcomeWithTransferLineage,
   abandonUploadQuotaForDisplay,
   assertOxenVolumeCapacity,
   cancelOpenUpload,
@@ -81,6 +82,7 @@ import { Readable } from 'node:stream'
 import {
   mapDisplayRequestToPhysical,
   mapPhysicalResponseToDisplay,
+  parseCommitIdFromJson,
   resolvePhysicalRepo,
   type PhysicalRepoRef,
 } from '../../namespaces/index.js'
@@ -1486,7 +1488,7 @@ export async function proxyToOxen(
         transferManifest = zipTransferManifest
       }
       const outcomeFields = auditFields(outcomeStatus, versions)
-      auditEvent = await writeOutcome({
+      const outcomePartial = {
         ...outcomeFields,
         change: outcomeStatus === 422 ? EMPTY_AUDIT_CHANGE : change,
         detail: {
@@ -1499,7 +1501,69 @@ export async function proxyToOxen(
             ? selfMergeAuditDetail(user, mergeAuthors, { allow: true })
             : {}),
         },
-      })
+      }
+      // Successful transfer with manifest: Outcome projection + one lineage op, same txn (#177).
+      if (
+        transferManifest &&
+        upstream.ok &&
+        outcomeStatus < 400 &&
+        ns &&
+        repo
+      ) {
+        const intentId = outcomeIntentId()
+        if (!intentId) {
+          await settleUploadQuota('release')
+          return new Response(
+            JSON.stringify({
+              status: 'error',
+              status_message: 'unavailable',
+              error: {
+                detail: 'Transfer Outcome missing Intent linkage',
+                code: 'transfer_lineage_failed',
+              },
+            }),
+            { status: 503, headers: { 'content-type': 'application/json' } },
+          )
+        }
+        let commitId: string | undefined
+        if (buffered !== undefined) {
+          try {
+            commitId = parseCommitIdFromJson(JSON.parse(buffered) as unknown)
+          } catch {
+            /* ignore */
+          }
+        }
+        const branch =
+          typeof classified.detail?.branch === 'string'
+            ? classified.detail.branch
+            : undefined
+        const linked = await appendOutcomeWithTransferLineage(intentId, outcomePartial, {
+          namespace: ns,
+          repo,
+          ...(branch ? { branch } : {}),
+          actor: actorFromUser(user),
+          via,
+          ...(commitId ? { commitId } : {}),
+          manifest: transferManifest,
+        })
+        if (!linked) {
+          await settleUploadQuota('release')
+          return new Response(
+            JSON.stringify({
+              status: 'error',
+              status_message: 'unavailable',
+              error: {
+                detail: 'Transfer lineage / Outcome projection failed',
+                code: 'transfer_lineage_failed',
+              },
+            }),
+            { status: 503, headers: { 'content-type': 'application/json' } },
+          )
+        }
+        auditEvent = linked.event
+      } else {
+        auditEvent = await writeOutcome(outcomePartial)
+      }
       if (outcomeStatus === 422) {
         await settleUploadQuota('release')
         return new Response(

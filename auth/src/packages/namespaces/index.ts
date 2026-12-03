@@ -17,6 +17,7 @@ export {
   producerIndex,
   pruneDuplicateProducers,
   appendLineage,
+  insertLineageOp,
   queryLineage,
   deriveOpsFromPathHistory,
   deriveMoveHeuristic,

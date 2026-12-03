@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { join } from 'node:path'
 import { env } from '../../shared/index.js'
 import { and, eq, inArray } from 'drizzle-orm'
-import { getDb } from '../../../db/database.js'
+import { getDb, type Db, type Tx } from '../../../db/database.js'
 import { lineageOps } from '../../../db/schema.js'
 import type { AuditActor } from '../../audit/index.js'
 import type { AuditVia } from '../../audit/index.js'
@@ -18,6 +18,8 @@ export type LineageKind =
   | 'restore'
   /** Container job run: inputs = observed reads @ pin; outputs = written @ result (either may be empty). */
   | 'job'
+  /** Bulk transfer (zip import / chunked upload): file digests live on the transfer manifest. */
+  | 'transfer'
 
 /** Same parent dir + different basename → rename; otherwise move. */
 export function isRenamePathChange(fromPath: string, toPath: string): boolean {
@@ -155,9 +157,14 @@ const DEFAULT_LIMIT = 50
 const DEFAULT_DEPTH = 8
 const MAX_DEPTH = 32
 
-async function putOp(op: LineageOp): Promise<void> {
+/** Persist one lineage op (optional transaction handle for shared writes). */
+export async function insertLineageOp(op: LineageOp, db: Db | Tx = getDb()): Promise<void> {
   const row = { id: op.id, namespace: op.namespace, repo: op.repo, ts: new Date(op.ts), body: op }
-  await getDb().insert(lineageOps).values(row).onConflictDoUpdate({ target: lineageOps.id, set: row })
+  await db.insert(lineageOps).values(row).onConflictDoUpdate({ target: lineageOps.id, set: row })
+}
+
+async function putOp(op: LineageOp): Promise<void> {
+  await insertLineageOp(op)
 }
 
 function safeDecode(s: string): string {
@@ -335,6 +342,11 @@ export function validateArity(
       return null
     case 'job':
       // Read-only / no-op jobs are valid (0 inputs and/or 0 outputs).
+      return null
+    case 'transfer':
+      // One summarised op per transfer; per-file digests live on the manifest (#177 / Q7).
+      if (inputs.length !== 0) return 'transfer must have no inputs'
+      if (outputs.length !== 0) return 'transfer must have no outputs'
       return null
     default:
       return 'unknown kind'

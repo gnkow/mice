@@ -89,6 +89,38 @@ export function transferManifestOutcomeDetail(
   return { transfer_manifest: manifest }
 }
 
+/** SHA-256 hex of a canonical transfer manifest (lineage reference, #177). */
+export function digestTransferManifest(manifest: TransferManifest): string {
+  const ordered = {
+    schema: manifest.schema,
+    kind: manifest.kind,
+    files: manifest.files.map((f) => ({
+      path: f.path,
+      sha256: f.sha256,
+      client_asserted: {
+        ...(f.client_asserted.name ? { name: f.client_asserted.name } : {}),
+        ...(f.client_asserted.mtime ? { mtime: f.client_asserted.mtime } : {}),
+      },
+    })),
+  }
+  return createHash('sha256').update(JSON.stringify(ordered), 'utf8').digest('hex')
+}
+
+/** Lineage `detail` fields that reference the Outcome's transfer_manifest. */
+export function transferLineageDetail(manifest: TransferManifest): {
+  transfer_manifest_digest: string
+  transfer_manifest_schema: typeof TRANSFER_MANIFEST_SCHEMA
+  transfer_manifest_kind: TransferManifestKind
+  file_count: number
+} {
+  return {
+    transfer_manifest_digest: digestTransferManifest(manifest),
+    transfer_manifest_schema: manifest.schema,
+    transfer_manifest_kind: manifest.kind,
+    file_count: manifest.files.length,
+  }
+}
+
 // --- Zip → manifest (CD walk + per-file SHA-256) ---
 
 const SIG_EOCD = 0x06054b50

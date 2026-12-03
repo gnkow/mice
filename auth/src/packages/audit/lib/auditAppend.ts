@@ -14,6 +14,8 @@ import {
 } from './auditLedgerHandle.js'
 import { observeAuditEvent } from './auditObserver.js'
 import type { AuditEvent, AuditInput } from './auditTypes.js'
+import type { LineageOp } from '../../namespaces/lib/lineage.js'
+import type { TransferLineageWrite } from './transferLineage.js'
 
 async function resolveEntityRefs(partial: AuditInput): Promise<{
   namespace?: string
@@ -100,6 +102,13 @@ async function buildEvent(
 async function appendStored(
   partial: AuditInput,
   extra: Pick<AuditEvent, 'phase' | 'intent_id'> | object,
+  opts?: {
+    /**
+     * When set, runs instead of the best-effort query-index project.
+     * Failures propagate (fail-closed) — used for transfer lineage + projection (#177).
+     */
+    afterLedger?: (ctx: { event: AuditEvent; seq: number }) => Promise<void>
+  },
 ): Promise<AuditEvent> {
   const policy = validateAuditDetail({
     action: partial.action,
@@ -119,12 +128,16 @@ async function appendStored(
     void closeAuditOutage(currentClock.now()).catch((err) =>
       console.error('[mice-auth] audit outage close failed', err),
     )
-    // Derived Postgres query index (not evidence); failures must not block the ledger write.
-    try {
-      const { projectAuditQueryIndex } = await import('./auditQueryIndex.js')
-      await projectAuditQueryIndex(event, seq)
-    } catch (err) {
-      console.error('[mice-auth] audit query index project failed', err)
+    if (opts?.afterLedger) {
+      await opts.afterLedger({ event, seq })
+    } else {
+      // Derived Postgres query index (not evidence); failures must not block the ledger write.
+      try {
+        const { projectAuditQueryIndex } = await import('./auditQueryIndex.js')
+        await projectAuditQueryIndex(event, seq)
+      } catch (err) {
+        console.error('[mice-auth] audit query index project failed', err)
+      }
     }
     return event
   } catch (err) {
@@ -165,6 +178,37 @@ export async function appendOutcome(intentId: string, partial: AuditInput): Prom
     const event = await appendStored(partial, { phase: 'outcome', intent_id: intentId })
     observeAuditEvent(event)
     return event
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Outcome + query-index projection + one transfer lineage op (#177).
+ * Projection and lineage share a Postgres txn (fail-closed together).
+ * Returns null when the ledger write or the shared projection fails.
+ */
+export async function appendOutcomeWithTransferLineage(
+  intentId: string,
+  partial: AuditInput,
+  lineage: TransferLineageWrite,
+): Promise<{ event: AuditEvent; lineage: LineageOp } | null> {
+  let lineageOp: LineageOp | undefined
+  try {
+    const { projectOutcomeWithTransferLineage } = await import('./transferLineage.js')
+    const event = await appendStored(partial, { phase: 'outcome', intent_id: intentId }, {
+      afterLedger: async ({ event: ev, seq }) => {
+        lineageOp = await projectOutcomeWithTransferLineage({
+          event: ev,
+          ledgerSeq: seq,
+          ...lineage,
+          auditEventId: lineage.auditEventId ?? ev.id,
+        })
+      },
+    })
+    observeAuditEvent(event)
+    if (!lineageOp) return null
+    return { event, lineage: lineageOp }
   } catch {
     return null
   }

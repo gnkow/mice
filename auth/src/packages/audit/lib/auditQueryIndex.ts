@@ -4,22 +4,26 @@ import { applyAuditQueryFilters } from './auditQueryFilters.js'
 import { upcastAuditEvent } from './auditSchema.js'
 import { reportAuditDegradation } from './auditOutage.js'
 import { currentClock } from '../../shared/index.js'
-import { getDb } from '../../../db/database.js'
+import { getDb, type Db, type Tx } from '../../../db/database.js'
 import { auditQueryIndex, auditQueryIndexCursor } from '../../../db/schema.js'
 
 export type AuditQueryIndexStatus = 'ok' | 'drift' | 'missing'
 
-async function ensureCursorRow(): Promise<void> {
-  await getDb()
+async function ensureCursorRow(db: Db | Tx = getDb()): Promise<void> {
+  await db
     .insert(auditQueryIndexCursor)
     .values({ id: 1, auditSeq: 0, status: 'ok' })
     .onConflictDoNothing()
 }
 
 /** Upsert one ledger event into the derived query index (not evidence). */
-export async function projectAuditQueryIndex(event: AuditEvent, ledgerSeq: number): Promise<void> {
-  await ensureCursorRow()
-  await getDb()
+export async function projectAuditQueryIndex(
+  event: AuditEvent,
+  ledgerSeq: number,
+  db: Db | Tx = getDb(),
+): Promise<void> {
+  await ensureCursorRow(db)
+  await db
     .insert(auditQueryIndex)
     .values({
       eventId: event.id,
@@ -53,7 +57,7 @@ export async function projectAuditQueryIndex(event: AuditEvent, ledgerSeq: numbe
         event,
       },
     })
-  await getDb()
+  await db
     .update(auditQueryIndexCursor)
     .set({ auditSeq: sql`greatest(${auditQueryIndexCursor.auditSeq}, ${ledgerSeq})` })
     .where(eq(auditQueryIndexCursor.id, 1))

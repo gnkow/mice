@@ -39,6 +39,7 @@ export {
   appendAudit,
   appendIntent,
   appendOutcome,
+  appendOutcomeWithTransferLineage,
   appendOutcomeFor,
   beginTrackedIntent,
   trackIntent,
@@ -160,8 +161,10 @@ export {
   TRANSFER_MANIFEST_SCHEMA,
   buildChunkedUploadManifest,
   buildZipImportManifest,
+  digestTransferManifest,
   dosDateTimeToIso,
   parseClientAssertedFileMeta,
+  transferLineageDetail,
   transferManifestOutcomeDetail,
 } from './lib/transferManifest.js'
 export type {
@@ -170,6 +173,11 @@ export type {
   TransferManifestFile,
   TransferManifestKind,
 } from './lib/transferManifest.js'
+export {
+  buildTransferLineageOp,
+  projectOutcomeWithTransferLineage,
+} from './lib/transferLineage.js'
+export type { TransferLineageWrite } from './lib/transferLineage.js'
 export type { TransferLimits, TransferLimitsPatch } from './lib/transferLimits.js'
 export {
   abandonUploadQuota,
