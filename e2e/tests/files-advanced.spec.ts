@@ -245,6 +245,35 @@ test.describe('files advanced (F-05–F-15)', () => {
     ).toBeVisible()
   })
 
+  test('F-09b: Import/Export has no Tree Upload shortcut (#172)', async ({
+    page,
+    seededRepo,
+  }) => {
+    await page.goto(repoPath(seededRepo, '/import?branch=main'))
+    const head = page.locator('.page-head .btn-row')
+    await expect(head.getByRole('link', { name: /^Upload$/i })).toHaveCount(0)
+    await expect(
+      page.locator('a[href*="manage=upload"]'),
+    ).toHaveCount(0)
+  })
+
+  test('F-10c: zip unpack onto validated main is refused (#172)', async ({
+    page,
+    seededRepo,
+  }) => {
+    await page.goto(repoPath(seededRepo, '/import?branch=main'))
+    await page.getByRole('tab', { name: 'Import' }).click()
+    const section = page.locator('section', { hasText: 'Upload zip archive' })
+    await section.locator('input[name="file"]').setInputFiles(
+      path.join(fixtures, 'sample.zip'),
+    )
+    await section.getByRole('button', { name: 'Unpack' }).click()
+    await expect(page.locator('main .flash-error, main .error').first()).toContainText(
+      /Validated branch|write-protected|merge request/i,
+      { timeout: 30_000 },
+    )
+  })
+
   test('F-10: upload & unpack zip archive', async ({ page, seededRepo }) => {
     // Tip-changing import.zip cannot target validated main.
     await createBranch(seededRepo.namespace, seededRepo.repo, 'zip-wip', 'main')

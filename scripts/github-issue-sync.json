@@ -52,6 +52,10 @@
     {
       "number": 189,
       "comment": "Deep-manual ship (#189). POST …/versions/{id}/cancel → transfer.upload_canceled Outcome + chunk cleanup + quota release (distinct from TTL abandon #171). Manage Files Cancel calls BFF; Stop settles before Resume. Commit 83827e5."
+    },
+    {
+      "number": 172,
+      "comment": "Deep-manual ship (#172). Completes/land refuse validated tips for every write seat: workspace.merge + import.zip HTTP matrix (7d5600e); unit path resolution. Phase 2 UI noop (Tree hides Manage Files on validated). Phase 3: Import/Export exercises refuse; removed dead Tree Upload shortcut. E2E F-09b/F-10c."
     }
   ],
   "leave_open": [

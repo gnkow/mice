@@ -1,6 +1,6 @@
 import { ArchiveRestore as ActionArchiveRestore, Download as ActionDownload, Import as ActionImport, Pencil as ActionPencil, Upload as ActionUpload } from 'lucide-react'
 import { useEffect, useState, type FormEvent } from 'react'
-import { Link, useParams, useSearchParams } from 'react-router-dom'
+import { useParams, useSearchParams } from 'react-router-dom'
 import { Breadcrumbs, repoCrumbs } from '../components/Breadcrumbs'
 import { RepoDirPicker } from '../components/RepoDirPicker'
 import { useAsync } from '../hooks/useAsync'
@@ -56,8 +56,6 @@ export function ImportExportPage() {
     bytesTotal: number | null
     status: string
   } | null>(null)
-
-  const base = `/n/${encodeURIComponent(namespace)}/r/${encodeURIComponent(repo)}`
 
   async function run(action: () => Promise<void>) {
     setBusy(true)
@@ -201,12 +199,6 @@ export function ImportExportPage() {
           </p>
         </div>
         <div className="btn-row">
-          <Link
-            className="btn ghost"
-            to={`${base}/tree/${encodeURIComponent(branch)}?manage=upload`}
-          >
-            <ActionUpload size={14} aria-hidden="true" className="button-label-icon" />Upload
-          </Link>
           <label className="branch-pick">
             Branch
             <select value={branch} onChange={(e) => setBranch(e.target.value)}>
