@@ -113,14 +113,41 @@ describe('decideValidatedBranchWrite', () => {
 })
 
 describe('branchTargetFromPath / body / publish resolution', () => {
-  it('reads file, merge, workspace, and branch targets', () => {
+  it('reads file, merge, workspace, zip-import, and branch targets (#172)', () => {
     assert.equal(branchTargetFromPath('/api/repos/n/r/file/main/a.csv'), 'main')
     assert.equal(branchTargetFromPath('/api/repos/n/r/merge/main..feature'), 'main')
     assert.equal(
       branchTargetFromPath('/api/repos/n/r/workspaces/w1/commit/main'),
       'main',
     )
+    assert.equal(
+      branchTargetFromPath('/api/repos/n/r/workspaces/w1/merge/main'),
+      'main',
+    )
+    assert.equal(
+      branchTargetFromPath('/api/repos/n/r/import/upload/main/incoming'),
+      'main',
+    )
     assert.equal(branchTargetFromPath('/api/repos/n/r/branches/main'), 'main')
+  })
+
+  it('refuses workspace.merge and import.zip onto validated tips (#172)', () => {
+    for (const action of ['workspace.merge', 'import.zip'] as const) {
+      const blocked = decideValidatedBranchWrite({ action, branch: 'main' })
+      assert.equal(blocked.allow, false)
+      if (!blocked.allow) {
+        assert.equal(blocked.reason, VALIDATED_BRANCH_DIRECT_WRITE)
+        assert.equal(blocked.branch, 'main')
+      }
+      assert.equal(
+        decideValidatedBranchWrite({
+          action,
+          branch: 'develop',
+          validatedBranches: ['main'],
+        }).allow,
+        true,
+      )
+    }
   })
 
   it('reads branch from mutation body keys', () => {
