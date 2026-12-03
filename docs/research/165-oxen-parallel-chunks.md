@@ -118,11 +118,8 @@ Verdict: **yes, officially supported, bounded by `part_window`.**
 
 ## Go / No-go for #188
 
-**Conditional GO: build #188 only on the upload-sessions API (`versions/uploads` + `parts`), never on the legacy `chunks?offset=` API that 0.71.0 removes. Do it after a prerequisite migration of Mice's large uploads to sessions, with `oxen/oxen-server` pinned to 0.64.0 or later.** Two caveats apply: the part size is server-controlled (set `OXEN_STREAM_SEGMENT_SIZE` to get "larger"), and resume across the 60 s idle timeout is lost, which the owner must accept.
+**Owner decision (2026-12-03): NO-GO / deferred altogether.** Do not migrate to upload sessions for parallelism, and do not implement #188. Keep the current sequential legacy large-upload path (resume-friendly). Prefer the CLI for very large files that need throughput (`.specs/06-data-transfer.md:239`, option (c)).
 
-**Recommended next action:**
-1. Pin `oxen/oxen-server` in `compose.yaml` to a tested release (0.70.0 was the one analysed) and update `auth/src/fixtures/oxen-server-routes.pinned.json`.
-2. Open a prerequisite ticket to migrate `uploadLargeFile` and the BFF audit, SHA-256 and body-limit hooks to sessions, sequentially first. Add a live-server integration test covering parallel parts, a 429, and a 404 after the 60 s idle abort.
-3. Take the resume regression to the owner for a decision.
-4. Then implement #188 on that foundation: a bounded worker pool that sends parts up to `part_window`, honours `Retry-After`, and uses the server `part_size`.
-5. If sessions cannot be adopted, **do not** implement #188 on legacy. Defer it and recommend the CLI for very large files (`.specs/06-data-transfer.md:239`, option (c)).
+### Earlier technical verdict (superseded by owner decision)
+
+Conditional go was possible only on upload sessions, after a sessions migration, accepting loss of long-pause resume and server-controlled part size. That path is **not** taken.
