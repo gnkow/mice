@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
+  canResumeUpload,
   completeNumChunks,
   formatUploadErrorMessage,
   isStaleUploadGeneration,
@@ -8,7 +9,9 @@ import {
   resolveUploadAbortAction,
   sameOxenContentHash,
   settleUploadAbort,
+  shouldApplyUploadProgress,
   shouldRestartUploadFromZero,
+  shouldServerCancelUpload,
   shouldSkipVersionCreate,
 } from './uploadControl.ts'
 
@@ -19,6 +22,32 @@ describe('resolveUploadAbortAction', () => {
 
   it('closes on cancel intent', () => {
     assert.equal(resolveUploadAbortAction('cancel'), 'close')
+  })
+
+  it('server-cancels on Cancel but not on Stop (#189)', () => {
+    assert.equal(shouldServerCancelUpload('cancel'), true)
+    assert.equal(shouldServerCancelUpload(null), true)
+    assert.equal(shouldServerCancelUpload('stop'), false)
+    assert.equal(shouldServerCancelUpload(null, { alreadyPaused: true }), false)
+  })
+
+  it('holds Resume until Stop has settled (no parallel upload)', () => {
+    assert.equal(
+      canResumeUpload({ busy: true, stopping: true, paused: false }),
+      false,
+    )
+    assert.equal(
+      canResumeUpload({ busy: true, stopping: false, paused: false }),
+      false,
+    )
+    assert.equal(
+      canResumeUpload({ busy: false, stopping: false, paused: true }),
+      true,
+    )
+    assert.equal(shouldApplyUploadProgress({ aborted: true }), false)
+    assert.equal(shouldApplyUploadProgress({ paused: true }), false)
+    assert.equal(shouldApplyUploadProgress({ stopping: true }), false)
+    assert.equal(shouldApplyUploadProgress({}), true)
   })
 
   it('closes when intent is missing (Escape / backdrop)', () => {
@@ -130,6 +159,30 @@ describe('shouldRestartUploadFromZero', () => {
     assert.equal(
       shouldRestartUploadFromZero(new Error('internal_server_error'), {
         resumedFromOffset: 0,
+      }),
+      false,
+    )
+  })
+
+  it('does not restart after Stop/Cancel abort (would look like auto-resume)', () => {
+    const ac = new AbortController()
+    ac.abort()
+    assert.equal(
+      shouldRestartUploadFromZero(new Error('internal_server_error'), {
+        resumedFromOffset: 4 * 1024 * 1024,
+        signal: ac.signal,
+      }),
+      false,
+    )
+    assert.equal(
+      shouldRestartUploadFromZero(new DOMException('Upload aborted', 'AbortError'), {
+        resumedFromOffset: 4 * 1024 * 1024,
+      }),
+      false,
+    )
+    assert.equal(
+      shouldRestartUploadFromZero(new Error('The user aborted a request.'), {
+        resumedFromOffset: 4 * 1024 * 1024,
       }),
       false,
     )

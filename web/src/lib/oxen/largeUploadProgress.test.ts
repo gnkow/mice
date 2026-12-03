@@ -58,6 +58,15 @@ describe('largeUploadProgress display helpers', () => {
       'Hashing Claude.dmg',
     )
     assert.equal(
+      largeUploadStatusText({
+        paused: false,
+        stopping: true,
+        fileName: 'Claude.dmg',
+        phase: 'chunks',
+      }),
+      'Stopping Claude.dmg',
+    )
+    assert.equal(
       largeUploadStatusText({ paused: true, fileName: 'Claude.dmg', phase: 'chunks' }),
       'Stopped at Claude.dmg',
     )

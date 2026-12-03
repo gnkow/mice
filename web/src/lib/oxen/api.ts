@@ -1360,6 +1360,24 @@ export async function downloadVersionByHash(
   return new Blob([copy])
 }
 
+/**
+ * Explicit user Cancel for an in-flight chunked upload (#189).
+ * Closes the open create Intent with a canceled Outcome and cleans orphan chunks.
+ * Do not call on Stop/Resume.
+ */
+export async function cancelChunkedUpload(
+  namespace: string,
+  repo: string,
+  uploadId: string,
+  signal?: AbortSignal,
+): Promise<{ chunks: string }> {
+  const res = await oxenFetch<{ chunks?: string }>(
+    `${repoBase(namespace, repo)}/versions/${encodeURIComponent(uploadId)}/cancel`,
+    { method: 'POST', signal },
+  )
+  return { chunks: typeof res.chunks === 'string' ? res.chunks : 'unknown' }
+}
+
 /** Download via version store resource path: GET …/versions/{revision}/{path} */
 export async function downloadVersionResource(
   namespace: string,
@@ -1446,9 +1464,15 @@ export async function uploadLargeFile(
     sha256?: string
     onProgress?: (p: LargeUploadProgress) => void
     signal?: AbortSignal
+    /** Cooperative Stop — checked after every await so a hung PUT cannot keep going. */
+    isStopped?: () => boolean
   } = {},
 ): Promise<{ versionId: string; numChunks: number; resumedFromOffset?: number }> {
-  const { dstDir = '', workspaceId, onProgress, signal } = opts
+  const { dstDir = '', workspaceId, onProgress, signal, isStopped } = opts
+  const stopped = () => Boolean(signal?.aborted || isStopped?.())
+  const throwIfStopped = () => {
+    if (stopped()) throw new DOMException('Upload aborted', 'AbortError')
+  }
   const chunksTotal = Math.max(1, Math.ceil(file.size / LARGE_CHUNK))
   let versionId = opts.versionId?.trim() || ''
   let sha256Claim = opts.sha256?.trim().toLowerCase() || ''
@@ -1529,12 +1553,12 @@ export async function uploadLargeFile(
     let chunksDone = Math.floor(startOffset / LARGE_CHUNK)
     const { apiBase } = loadSettings()
     for (const chunkOffset of offsets) {
-      if (signal?.aborted) {
-        throw new DOMException('Upload aborted', 'AbortError')
-      }
+      throwIfStopped()
       const end = Math.min(chunkOffset + LARGE_CHUNK, file.size)
       const chunk = file.slice(chunkOffset, end)
       const bytes = new Uint8Array(await chunk.arrayBuffer())
+      // Re-check after the (non-abortable) slice read so Stop does not start another PUT.
+      throwIfStopped()
       const url = `${apiBase}${repoBase(namespace, repo)}/versions/${encodeURIComponent(versionId)}/chunks?offset=${chunkOffset}`
       const res = await fetch(url, {
         method: 'PUT',
@@ -1543,6 +1567,7 @@ export async function uploadLargeFile(
         signal,
         credentials: 'same-origin',
       })
+      throwIfStopped()
       if (!res.ok) {
         const text = await res.text()
         throw new Error(
@@ -1558,6 +1583,10 @@ export async function uploadLargeFile(
         nextOffset: offset,
         updatedAt: Date.now(),
       })
+      if (stopped()) {
+        // Checkpoint kept; do not report progress after Stop.
+        throw new DOMException('Upload aborted', 'AbortError')
+      }
       onProgress?.({
         phase: 'chunks',
         bytesSent: offset,
@@ -1611,10 +1640,15 @@ export async function uploadLargeFile(
     return await run(resumeOffset)
   } catch (err) {
     if (
-      shouldRestartUploadFromZero(err, { resumedFromOffset: resumeOffset })
+      shouldRestartUploadFromZero(err, {
+        resumedFromOffset: resumeOffset,
+        signal,
+      })
     ) {
       // Stale checkpoint / wiped version dir (complete → internal_server_error
       // "No such file or directory"). Clear and re-upload from offset 0.
+      // Never when Stop/Cancel aborted — that would look like auto-resume.
+      throwIfStopped()
       clearLargeUploadCheckpoint(identity)
       return await run(0)
     }

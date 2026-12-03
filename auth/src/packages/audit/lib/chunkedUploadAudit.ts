@@ -103,6 +103,10 @@ export type TransferAuditPlan =
   /** Complete: Outcome linked to the create Intent (optional SHA-256 claim from create). */
   | { mode: 'link_outcome'; intentId: string; sha256Claim?: string }
   /**
+   * User cancel (#189): no new Intent; BFF closes the open create Intent locally.
+   */
+  | { mode: 'user_cancel'; key: string; uploadId: string }
+  /**
    * Complete with no remembered Intent (restart, other instance, pre-#167 create).
    * Fall back to a single-request Intent→Outcome so evidence is not lost.
    */
@@ -113,14 +117,19 @@ export type TransferAuditPlan =
  * Pure aside from `store.take` on complete.
  */
 export async function planTransferAudit(input: {
-  transferPhase?: 'create' | 'chunk' | 'complete' | 'versions.query' | 'read' | null
+  transferPhase?: 'create' | 'chunk' | 'complete' | 'cancel' | 'versions.query' | 'read' | null
   uploadId?: string
   namespace?: string
   repo?: string
   store?: UploadIntentStore
 }): Promise<Exclude<TransferAuditPlan, never>> {
   const phase = input.transferPhase
-  if (phase !== 'create' && phase !== 'chunk' && phase !== 'complete') {
+  if (
+    phase !== 'create' &&
+    phase !== 'chunk' &&
+    phase !== 'complete' &&
+    phase !== 'cancel'
+  ) {
     return { mode: 'normal' }
   }
   if (phase === 'chunk') return { mode: 'skip' }
@@ -137,6 +146,7 @@ export async function planTransferAudit(input: {
   const key = uploadAuditKey(ns, repo, uploadId)
 
   if (phase === 'create') return { mode: 'open_intent', key }
+  if (phase === 'cancel') return { mode: 'user_cancel', key, uploadId }
 
   const record = await store.take(key)
   if (!record) return { mode: 'normal' }

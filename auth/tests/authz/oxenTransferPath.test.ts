@@ -105,7 +105,7 @@ describe('oxenTransferPath (#162)', () => {
     }
   })
 
-  it('interpretRequest plumbs transferPhase and upload_id (#167)', () => {
+  it('interpretRequest plumbs transferPhase and upload_id (#167/#189)', () => {
     const create = interpretRequest('POST', '/api/repos/n/r/versions/v1/create')
     assert.equal(create.transferPhase, 'create')
     assert.equal(create.detail?.upload_id, 'v1')
@@ -114,6 +114,10 @@ describe('oxenTransferPath (#162)', () => {
     const complete = interpretRequest('POST', '/api/repos/n/r/versions/v1/complete')
     assert.equal(complete.transferPhase, 'complete')
     assert.equal(complete.detail?.upload_id, 'v1')
+    const cancel = interpretRequest('POST', '/api/repos/n/r/versions/v1/cancel')
+    assert.equal(cancel.transferPhase, 'cancel')
+    assert.equal(cancel.detail?.upload_id, 'v1')
+    assert.equal(cancel.authzAction, 'push')
   })
 
   it('Write collaborator may transfer; Read may not', async () => {

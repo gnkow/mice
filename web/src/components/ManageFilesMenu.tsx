@@ -2,6 +2,7 @@ import { ArchiveRestore as ActionArchiveRestore, Download as ActionDownload, Fil
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import {
+  cancelChunkedUpload,
   createFolder,
   createWorkspace,
   deleteWorkspace,
@@ -27,9 +28,13 @@ import {
 import { joinPath } from '../lib/oxen/paths'
 import { OxenApiError } from '../lib/oxen/types'
 import {
+  canResumeUpload,
   formatUploadErrorMessage,
+  isUploadAbortError,
   sameOxenContentHash,
   settleUploadAbort,
+  shouldApplyUploadProgress,
+  shouldServerCancelUpload,
 } from '../lib/oxen/uploadControl'
 import { withTimeout } from '../lib/oxen/withTimeout'
 import { Modal } from './Modal'
@@ -77,6 +82,9 @@ export function ManageFilesMenu({
   const uploadFilesRef = useRef<File[]>([])
   /** True while an upload async body is running — blocks modal-init from wiping progress. */
   const uploadInFlightRef = useRef(false)
+  /** Version ids with an open create Intent — Cancel tells the BFF to close them (#189). */
+  const openChunkedUploadIdsRef = useRef<Set<string>>(new Set())
+  const uploadFormRef = useRef<HTMLFormElement | null>(null)
   const prevUploadModalRef = useRef<ModalKind>(null)
   const [searchParams, setSearchParams] = useSearchParams()
   const [modal, setModal] = useState<ModalKind>(null)
@@ -91,6 +99,9 @@ export function ManageFilesMenu({
   const [currentFile, setCurrentFile] = useState<string | null>(null)
   /** True after Stop: modal stays open so the operator can Resume from checkpoint. */
   const [uploadPaused, setUploadPaused] = useState(false)
+  /** Stop clicked; Resume stays hidden until in-flight work settles. */
+  const [uploadStopping, setUploadStopping] = useState(false)
+  const uploadStoppingRef = useRef(false)
 
   // Create folder
   const [folderName, setFolderName] = useState('')
@@ -146,6 +157,8 @@ export function ManageFilesMenu({
     setCurrentFile(null)
     setUploadPaused(false)
     uploadPausedRef.current = false
+    setUploadStopping(false)
+    uploadStoppingRef.current = false
     uploadAbortIntentRef.current = null
     uploadFilesRef.current = []
     setExportPath(dest)
@@ -165,19 +178,30 @@ export function ManageFilesMenu({
   }
 
   function isAbortError(err: unknown): boolean {
-    return (
-      (typeof DOMException !== 'undefined' &&
-        err instanceof DOMException &&
-        err.name === 'AbortError') ||
-      (err instanceof Error && err.name === 'AbortError')
-    )
+    return isUploadAbortError(err)
+  }
+
+  function stopRequested(): boolean {
+    return uploadStoppingRef.current || uploadPausedRef.current
+  }
+
+  /** Best-effort BFF cancel for open chunked uploads (#189). */
+  function notifyServerCancelUploads() {
+    const ids = [...openChunkedUploadIdsRef.current]
+    openChunkedUploadIdsRef.current.clear()
+    for (const uploadId of ids) {
+      void cancelChunkedUpload(namespace, repo, uploadId).catch(() => undefined)
+    }
   }
 
   /** Cancel: abort in-flight work (if any) and close. Stop keeps the modal for Resume. */
   function closeUpload() {
-    if (busy || uploadPausedRef.current) {
+    if (busy || uploadPausedRef.current || uploadStoppingRef.current) {
       uploadAbortIntentRef.current = 'cancel'
       uploadPausedRef.current = false
+      uploadStoppingRef.current = false
+      setUploadStopping(false)
+      notifyServerCancelUploads()
       uploadAbortRef.current?.abort()
       // Force UI unstick even if a hung fetch ignores AbortSignal.
       uploadAbortRef.current = null
@@ -194,6 +218,8 @@ export function ManageFilesMenu({
     }
     setUploadPaused(false)
     uploadPausedRef.current = false
+    setUploadStopping(false)
+    uploadStoppingRef.current = false
     uploadFilesRef.current = []
     setProgress(null)
     setCurrentFile(null)
@@ -202,18 +228,17 @@ export function ManageFilesMenu({
   }
 
   function stopUpload() {
-    if (!busy) return
-    // Set pause markers BEFORE abort so the catch cannot race into Cancel
-    // when intent is briefly null (or Resume clears it after bumping gen).
+    if (!busy || uploadStoppingRef.current) return
+    // Pause markers BEFORE abort so the catch cannot race into Cancel.
+    // Keep busy=true until the task settles — Resume while a chunk PUT is
+    // still running starts a second upload on top of the first.
     uploadAbortIntentRef.current = 'stop'
     uploadPausedRef.current = true
-    setUploadPaused(true)
-    setInfo('Upload stopped. Press Resume to continue from the last checkpoint.')
+    uploadStoppingRef.current = true
+    setUploadStopping(true)
+    setInfo('Stopping upload…')
     uploadAbortRef.current?.abort()
-    // Keep generation + files; only unstick busy. inFlight stays true until
-    // the task settles so modal-init cannot wipe the paused progress.
     uploadAbortRef.current = null
-    setBusy(false)
   }
 
   async function run(action: () => Promise<void>) {
@@ -238,9 +263,29 @@ export function ManageFilesMenu({
 
   function onUpload(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
+    // While paused, only the explicit Resume button may restart — Enter in the
+    // commit field (or any implicit form submit) must not auto-resume.
+    if (uploadPausedRef.current || uploadStoppingRef.current) return
     const form = e.currentTarget
-    const input = form.elements.namedItem('file') as HTMLInputElement
-    const picked = input.files ? Array.from(input.files) : []
+    beginUpload(form)
+  }
+
+  function onResumeClick() {
+    if (
+      !canResumeUpload({
+        busy,
+        stopping: uploadStopping,
+        paused: uploadPaused,
+      })
+    ) {
+      return
+    }
+    beginUpload(uploadFormRef.current)
+  }
+
+  function beginUpload(form: HTMLFormElement | null) {
+    const input = form?.elements.namedItem('file') as HTMLInputElement | null
+    const picked = input?.files ? Array.from(input.files) : []
     if (picked.length > 0) uploadFilesRef.current = picked
     const files = uploadFilesRef.current
     if (files.length === 0) return
@@ -249,13 +294,17 @@ export function ManageFilesMenu({
     const large = files.filter((f) => f.size >= UPLOAD_LARGE_THRESHOLD)
     // Invalidate any Stop'd task before clearing intent — otherwise its catch
     // sees intent=null and closes the modal over this Resume.
+    // Refuse Resume while the previous Stop is still winding down.
+    if (uploadInFlightRef.current && uploadStoppingRef.current) return
     const taskGen = ++uploadGenerationRef.current
     const ac = new AbortController()
     uploadAbortRef.current = ac
     uploadAbortIntentRef.current = null
     uploadPausedRef.current = false
+    uploadStoppingRef.current = false
     uploadInFlightRef.current = true
     setUploadPaused(false)
+    setUploadStopping(false)
     setBusy(true)
     setError(null)
     setInfo(null)
@@ -279,6 +328,18 @@ export function ManageFilesMenu({
     }
     const uploadTask = (async () => {
       const { signal } = ac
+      const applyProgress = (p: LargeUploadProgress) => {
+        if (
+          !shouldApplyUploadProgress({
+            aborted: signal.aborted,
+            paused: uploadPausedRef.current && !uploadStoppingRef.current,
+            stopping: uploadStoppingRef.current,
+          })
+        ) {
+          return
+        }
+        setProgress(p)
+      }
       try {
         // Let React commit Stop + 0% bar before hashing / network.
         await new Promise<void>((resolve) => setTimeout(resolve, 0))
@@ -313,7 +374,7 @@ export function ManageFilesMenu({
               1,
               Math.ceil(file.size / UPLOAD_LARGE_THRESHOLD),
             )
-            setProgress({
+            applyProgress({
               phase: 'hash',
               bytesSent: 0,
               totalBytes: file.size,
@@ -323,7 +384,7 @@ export function ManageFilesMenu({
             const hashed = await hashFileForUpload(
               file,
               (bytesRead, totalBytes) => {
-                setProgress({
+                applyProgress({
                   phase: 'hash',
                   bytesSent: bytesRead,
                   totalBytes,
@@ -369,7 +430,7 @@ export function ManageFilesMenu({
 
           if (toUpload.length > 0) {
             setCurrentFile(toUpload[0].file.name)
-            setProgress(
+            applyProgress(
               initialLargeUploadProgress(
                 toUpload[0].file.size,
                 UPLOAD_LARGE_THRESHOLD,
@@ -387,26 +448,37 @@ export function ManageFilesMenu({
               'Creating upload workspace timed out. Check the branch exists and try again.',
             )
             const workspaceId = created.workspace.id
+            let keepWorkspaceForResume = false
             try {
               for (const { file, versionId, sha256 } of toUpload) {
                 setCurrentFile(file.name)
-                const result = await uploadLargeFile(namespace, repo, file, {
-                  dstDir: destRoot,
-                  workspaceId,
-                  versionId,
-                  sha256,
-                  onProgress: setProgress,
-                  signal,
-                })
-                const resumeNote =
-                  result.resumedFromOffset && result.resumedFromOffset > 0
-                    ? `, resumed from ${formatBytes(result.resumedFromOffset)}`
-                    : ''
-                results.push(
-                  `${file.name} (chunked, ${formatBytes(file.size)}, ${result.numChunks} chunks${resumeNote})`,
-                )
+                openChunkedUploadIdsRef.current.add(versionId)
+                try {
+                  const result = await uploadLargeFile(namespace, repo, file, {
+                    dstDir: destRoot,
+                    workspaceId,
+                    versionId,
+                    sha256,
+                    onProgress: applyProgress,
+                    signal,
+                    isStopped: stopRequested,
+                  })
+                  openChunkedUploadIdsRef.current.delete(versionId)
+                  const resumeNote =
+                    result.resumedFromOffset && result.resumedFromOffset > 0
+                      ? `, resumed from ${formatBytes(result.resumedFromOffset)}`
+                      : ''
+                  results.push(
+                    `${file.name} (chunked, ${formatBytes(file.size)}, ${result.numChunks} chunks${resumeNote})`,
+                  )
+                } catch (err) {
+                  if (!(ac.signal.aborted || isAbortError(err))) {
+                    openChunkedUploadIdsRef.current.delete(versionId)
+                  }
+                  throw err
+                }
               }
-              setProgress({
+              applyProgress({
                 phase: 'commit',
                 bytesSent: toUpload.reduce((n, x) => n + x.file.size, 0),
                 totalBytes: toUpload.reduce((n, x) => n + x.file.size, 0),
@@ -425,24 +497,48 @@ export function ManageFilesMenu({
                     : `Add ${names}`),
                 signal,
               )
+            } catch (err) {
+              // On Stop, do not await workspace delete — it blocked Resume.
+              if (
+                (ac.signal.aborted || isAbortError(err)) &&
+                (uploadAbortIntentRef.current === 'stop' ||
+                  uploadPausedRef.current)
+              ) {
+                keepWorkspaceForResume = true
+                void deleteWorkspace(namespace, repo, workspaceId).catch(
+                  () => undefined,
+                )
+              }
+              throw err
             } finally {
-              // Cleanup without the aborted signal so Stop/Cancel still delete the ephemeral workspace.
-              await deleteWorkspace(namespace, repo, workspaceId).catch(() => undefined)
+              if (!keepWorkspaceForResume) {
+                // Cleanup without the aborted signal so Cancel/error still delete.
+                await deleteWorkspace(namespace, repo, workspaceId).catch(
+                  () => undefined,
+                )
+              }
             }
           }
         }
 
+        if (isStaleTask()) return
+        // Stop clicked but work finished without seeing AbortSignal — still pause.
+        if (signal.aborted || stopRequested()) {
+          throw new DOMException('Upload aborted', 'AbortError')
+        }
         setCurrentFile(null)
         setProgress(null)
         setUploadPaused(false)
         uploadPausedRef.current = false
+        setUploadStopping(false)
+        uploadStoppingRef.current = false
         uploadFilesRef.current = []
         setInfo(`Uploaded ${results.length} file(s):\n${results.join('\n')}`)
-        form.reset()
+        form?.reset()
         setModal(null)
         onDone?.()
       } catch (err) {
-        if (ac.signal.aborted || isAbortError(err)) {
+        if (ac.signal.aborted || stopRequested() || isAbortError(err)) {
           const action = settleUploadAbort({
             taskGen,
             currentGen: uploadGenerationRef.current,
@@ -450,17 +546,29 @@ export function ManageFilesMenu({
             alreadyPaused: uploadPausedRef.current,
           })
           if (action === 'ignore') return
+          const intent = uploadAbortIntentRef.current
           uploadAbortIntentRef.current = null
           setError(null)
           if (action === 'pause') {
             uploadPausedRef.current = true
+            uploadStoppingRef.current = false
+            setUploadStopping(false)
             setUploadPaused(true)
             setInfo(
               'Upload stopped. Press Resume to continue from the last checkpoint.',
             )
             return
           }
+          if (
+            shouldServerCancelUpload(intent, {
+              alreadyPaused: uploadPausedRef.current,
+            })
+          ) {
+            notifyServerCancelUploads()
+          }
           uploadPausedRef.current = false
+          uploadStoppingRef.current = false
+          setUploadStopping(false)
           uploadFilesRef.current = []
           setInfo(null)
           setProgress(null)
@@ -470,11 +578,15 @@ export function ManageFilesMenu({
           return
         }
         if (isStaleTask()) return
+        uploadStoppingRef.current = false
+        setUploadStopping(false)
         setError(formatUploadErrorMessage(err) || 'Action failed')
       } finally {
         if (!isStaleTask()) {
           uploadAbortRef.current = null
           uploadInFlightRef.current = false
+          uploadStoppingRef.current = false
+          setUploadStopping(false)
           setBusy(false)
         }
       }
@@ -576,10 +688,16 @@ export function ManageFilesMenu({
   }
 
   const pct = largeUploadPercent(progress)
+  const resumeReady = canResumeUpload({
+    busy,
+    stopping: uploadStopping,
+    paused: uploadPaused,
+  })
   const statusText =
-    busy || uploadPaused
+    busy || uploadPaused || uploadStopping
       ? largeUploadStatusText({
           paused: uploadPaused,
+          stopping: uploadStopping,
           fileName: currentFile,
           phase: progress?.phase,
         })
@@ -619,7 +737,11 @@ export function ManageFilesMenu({
             this branch. Interrupted large uploads resume from the last received
             chunk in this browser.
           </p>
-          <form className="form" onSubmit={onUpload}>
+          <form
+            ref={uploadFormRef}
+            className="form manage-files-upload-form"
+            onSubmit={onUpload}
+          >
             <label>
               File(s)
               <input
@@ -627,7 +749,7 @@ export function ManageFilesMenu({
                 type="file"
                 multiple
                 required
-                disabled={busy || uploadPaused}
+                disabled={busy || uploadPaused || uploadStopping}
               />
             </label>
             <RepoDirPicker
@@ -639,7 +761,7 @@ export function ManageFilesMenu({
               label="Destination directory"
               placeholder={path || 'data'}
               mode="upload"
-              disabled={busy || uploadPaused}
+              disabled={busy || uploadPaused || uploadStopping}
             />
             <label>
               Commit message
@@ -647,7 +769,7 @@ export function ManageFilesMenu({
                 value={uploadMessage}
                 onChange={(e) => setUploadMessage(e.target.value)}
                 placeholder="Add {filename}"
-                disabled={busy}
+                disabled={busy || uploadPaused || uploadStopping}
               />
             </label>
             {statusText && (
@@ -655,7 +777,7 @@ export function ManageFilesMenu({
                 {statusText}
               </p>
             )}
-            {(busy || uploadPaused) && (
+            {(busy || uploadPaused || uploadStopping) && (
               <div className="muted small" data-testid="upload-progress">
                 {progress?.phase === 'chunks' && (
                   <p>
@@ -686,13 +808,24 @@ export function ManageFilesMenu({
                 <ActionX size={14} aria-hidden="true" className="button-label-icon" />
                 Cancel
               </button>
-              {busy ? (
-                <button type="button" className="btn" onClick={stopUpload}>
-                  <ActionStop size={14} aria-hidden="true" className="button-label-icon" />
-                  Stop
-                </button>
-              ) : uploadPaused ? (
-                <button className="btn" type="submit">
+              {busy && !resumeReady ? (
+                uploadStopping ? (
+                  <button type="button" className="btn" disabled aria-busy="true">
+                    <ActionStop size={14} aria-hidden="true" className="button-label-icon" />
+                    Stopping…
+                  </button>
+                ) : (
+                  <button type="button" className="btn" onClick={stopUpload}>
+                    <ActionStop size={14} aria-hidden="true" className="button-label-icon" />
+                    Stop
+                  </button>
+                )
+              ) : resumeReady ? (
+                <button
+                  className="btn"
+                  type="button"
+                  onClick={onResumeClick}
+                >
                   <ActionResume size={14} aria-hidden="true" className="button-label-icon" />
                   Resume
                 </button>
@@ -704,7 +837,9 @@ export function ManageFilesMenu({
               )}
             </div>
           </form>
-          {uploadPaused && info && <p className="muted small">{info}</p>}
+          {(uploadPaused || uploadStopping) && info && (
+            <p className="muted small">{info}</p>
+          )}
           {error && <p className="error">{error}</p>}
         </Modal>
       )}

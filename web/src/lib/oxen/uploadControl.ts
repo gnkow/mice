@@ -14,6 +14,39 @@ export function resolveUploadAbortAction(
   return 'close'
 }
 
+/**
+ * True when the BFF should receive an explicit upload cancel (#189).
+ * Stop/Resume keep the Intent open; Cancel (and Escape/backdrop close) do not.
+ */
+export function shouldServerCancelUpload(
+  intent: UploadAbortIntent | null | undefined,
+  opts?: { alreadyPaused?: boolean },
+): boolean {
+  return resolveUploadAbortAction(intent, opts) === 'close'
+}
+
+/**
+ * Resume must wait until Stop's in-flight task has settled.
+ * Showing Resume while a chunk PUT is still running starts a second upload
+ * on top of the first (progress keeps moving; checkpoint races).
+ */
+export function canResumeUpload(input: {
+  busy: boolean
+  stopping: boolean
+  paused: boolean
+}): boolean {
+  return input.paused && !input.busy && !input.stopping
+}
+
+/** Drop progress callbacks after Stop/Cancel so the bar cannot keep crawling. */
+export function shouldApplyUploadProgress(input: {
+  aborted?: boolean
+  paused?: boolean
+  stopping?: boolean
+}): boolean {
+  return !input.aborted && !input.paused && !input.stopping
+}
+
 /** True when a settled task belongs to an older Upload/Resume click. */
 export function isStaleUploadGeneration(taskGen: number, currentGen: number): boolean {
   return taskGen !== currentGen
@@ -56,11 +89,15 @@ export function shouldSkipVersionCreate(resumeOffset: number): boolean {
  * True when a resume attempt failed because oxen no longer has the chunk
  * directory (stale checkpoint, wiped create, or complete-only retry).
  * Caller should clear the checkpoint and re-upload from offset 0.
+ * Never restarts after an intentional Stop/Cancel abort — that looks like
+ * the upload "automatically resumed".
  */
 export function shouldRestartUploadFromZero(
   err: unknown,
-  opts: { resumedFromOffset: number },
+  opts: { resumedFromOffset: number; signal?: AbortSignal | null },
 ): boolean {
+  if (opts.signal?.aborted) return false
+  if (isUploadAbortError(err)) return false
   if (!(opts.resumedFromOffset > 0)) return false
   const text = errorText(err).toLowerCase()
   if (!text) return false
@@ -72,6 +109,25 @@ export function shouldRestartUploadFromZero(
     text.includes('number of chunks does not match') ||
     /chunk upload failed \(404\)/.test(text) ||
     /chunk upload failed \(500\)/.test(text)
+  )
+}
+
+/** AbortError / user-aborted fetch — including non-DOMException shapes. */
+export function isUploadAbortError(err: unknown): boolean {
+  if (
+    typeof DOMException !== 'undefined' &&
+    err instanceof DOMException &&
+    err.name === 'AbortError'
+  ) {
+    return true
+  }
+  if (err instanceof Error && err.name === 'AbortError') return true
+  const text = errorText(err).toLowerCase()
+  return (
+    text.includes('aborted') ||
+    text.includes('aborterror') ||
+    text.includes('the operation was aborted') ||
+    text.includes('the user aborted')
   )
 }
 

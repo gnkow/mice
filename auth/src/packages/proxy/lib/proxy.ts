@@ -1,5 +1,5 @@
 import type { Context } from 'hono'
-import { env } from '../../shared/index.js'
+import { currentClock, env } from '../../shared/index.js'
 import { EMPTY_AUDIT_CHANGE, NoChangeError, requireAuditChange } from '../../audit/change.js'
 import type { AuditChange } from '../../audit/change.js'
 import { proxyMutationChange, workspaceFilePathsFromPathname, workspaceIdFromAnswer } from './proxyChange.js'
@@ -11,7 +11,9 @@ import {
   appendAudit,
   appendIntent,
   appendOutcome,
+  abandonUploadQuotaForDisplay,
   assertOxenVolumeCapacity,
+  cancelOpenUpload,
   commitUploadQuota,
   hashMismatchOutcomeDetail,
   parseClientSha256Claim,
@@ -21,8 +23,10 @@ import {
   rememberUploadIntent,
   reserveUploadQuota,
   uploadBlobReader,
+  uploadIntentStore,
   verifyUploadSha256AtComplete,
 } from '../../audit/index.js'
+import { deleteOxenIncompleteVersion } from './oxenIncompleteVersion.js'
 import { auditChainBlocked } from '../../audit/index.js'
 import type { AuditEvent, AuditVia } from '../../audit/index.js'
 import { auditUnavailableResponse } from '../../audit/index.js'
@@ -73,6 +77,7 @@ import { Readable } from 'node:stream'
 import {
   mapDisplayRequestToPhysical,
   mapPhysicalResponseToDisplay,
+  resolvePhysicalRepo,
   type PhysicalRepoRef,
 } from '../../namespaces/index.js'
 import { renameRepository } from '../../authz/index.js'
@@ -341,7 +346,8 @@ export async function proxyToOxen(
   let linkedIntentId: string | undefined
   /** SHA-256 claim remembered at create (#168). */
   let linkedSha256Claim: string | undefined
-  const skipTransferAudit = transferPlan.mode === 'skip'
+  const skipTransferAudit =
+    transferPlan.mode === 'skip' || transferPlan.mode === 'user_cancel'
 
   // Export prepare/download is not an Intent↔Outcome mutation (#182).
   const skipExportMutationAudit = classified.action === 'export'
@@ -609,6 +615,58 @@ export async function proxyToOxen(
     typeof classified.detail?.upload_id === 'string'
       ? classified.detail.upload_id
       : undefined
+
+  // #189: user Cancel closes open create Intent + cleans chunks (not Stop/Resume).
+  if (transferPlan.mode === 'user_cancel' && ns && repo && quotaUploadId) {
+    const canceled = await cancelOpenUpload({
+      namespace: ns,
+      repo,
+      uploadId: quotaUploadId,
+      actor: actorFromUser(user),
+      via,
+      method,
+      path: pathname,
+      deps: {
+        store: uploadIntentStore(),
+        now: () => currentClock.now(),
+        appendOutcome,
+        cleanupChunks: async (ref) => {
+          const physical = await resolvePhysicalRepo(ref.namespace, ref.repo)
+          if (!physical) return deleteOxenIncompleteVersion(ref)
+          return deleteOxenIncompleteVersion({
+            namespace: physical.namespaceId,
+            repo: physical.repositoryId,
+            uploadId: ref.uploadId,
+          })
+        },
+        releaseQuota: async (ref) => {
+          await abandonUploadQuotaForDisplay(ref)
+        },
+      },
+    })
+    if (!canceled.ok) {
+      return new Response(
+        JSON.stringify({
+          status: 'error',
+          status_message: 'not_found',
+          error: {
+            detail: 'No open upload to cancel',
+            code: 'upload_cancel_not_found',
+          },
+        }),
+        { status: 404, headers: { 'content-type': 'application/json' } },
+      )
+    }
+    return new Response(
+      JSON.stringify({
+        status: 'ok',
+        status_message: 'resource_deleted',
+        upload_id: quotaUploadId,
+        chunks: canceled.chunks,
+      }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    )
+  }
 
   // #185 / Q22: content-hash download only when each hash is reachable from this repo.
   // Covers QUERY /versions (batch) and GET/HEAD /versions/{hash} (single).

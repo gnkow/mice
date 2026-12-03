@@ -1030,7 +1030,8 @@ function HashEvidence({ event }: { event: AuditEvent }) {
       : ''
   const ok = event.detail?.sha256_ok === true
   const abandoned = failureClass === 'transfer.upload_abandoned'
-  if (!digest && !claim && !abandoned) return null
+  const canceled = failureClass === 'transfer.upload_canceled'
+  if (!digest && !claim && !abandoned && !canceled) return null
   const shown = digest || claim
   const short = shown
     ? shown.length > 16
@@ -1038,23 +1039,43 @@ function HashEvidence({ event }: { event: AuditEvent }) {
       : shown
     : abandoned
       ? 'Abandoned'
-      : ''
+      : canceled
+        ? 'Canceled'
+        : ''
   const statusLabel = abandoned
     ? 'Abandoned'
-    : ok
-      ? 'Verified'
-      : digest
-        ? 'Mismatch'
-        : 'Claimed'
-  const buttonLabel = abandoned ? 'Abandoned' : 'SHA-256'
-  const modalTitle = abandoned ? 'Upload abandoned' : 'SHA-256 integrity'
+    : canceled
+      ? 'Canceled'
+      : ok
+        ? 'Verified'
+        : digest
+          ? 'Mismatch'
+          : 'Claimed'
+  const buttonLabel = abandoned ? 'Abandoned' : canceled ? 'Canceled' : 'SHA-256'
+  const modalTitle = abandoned
+    ? 'Upload abandoned'
+    : canceled
+      ? 'Upload canceled'
+      : 'SHA-256 integrity'
   return (
     <div className="hash-evidence-cell small" data-testid="hash-evidence">
       <button
         type="button"
         className="btn ghost small hash-evidence-open"
-        aria-label={abandoned ? 'Abandoned upload' : 'SHA-256 integrity'}
-        title={abandoned ? 'Upload abandoned after TTL' : `${statusLabel} SHA-256 ${shown}`}
+        aria-label={
+          abandoned
+            ? 'Abandoned upload'
+            : canceled
+              ? 'Canceled upload'
+              : 'SHA-256 integrity'
+        }
+        title={
+          abandoned
+            ? 'Upload abandoned after TTL'
+            : canceled
+              ? 'Upload canceled by user'
+              : `${statusLabel} SHA-256 ${shown}`
+        }
         onClick={() => setOpen(true)}
       >
         <ActionShieldCheck size={12} aria-hidden="true" className="button-label-icon" />
@@ -1071,7 +1092,9 @@ function HashEvidence({ event }: { event: AuditEvent }) {
                 ? 'Upload refused: claimed and verified digests disagree. There is no override; instance admins are notified.'
                 : abandoned
                   ? 'Incomplete upload expired after the abandon TTL. Orphan chunks are cleaned up (carve-out from retain-forever).'
-                  : 'Client claim verified by the BFF at upload complete. SHA-256 is authoritative; oxen\u2019s XXH3 id remains the version identifier.'}
+                  : canceled
+                    ? 'User canceled this upload. The open Intent was closed and orphan chunks were cleaned up.'
+                    : 'Client claim verified by the BFF at upload complete. SHA-256 is authoritative; oxen\u2019s XXH3 id remains the version identifier.'}
             </p>
             <dl>
               <div>

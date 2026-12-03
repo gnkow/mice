@@ -49,8 +49,11 @@ export function largeUploadStatusText(input: {
   paused: boolean
   fileName: string | null
   phase: LargeUploadProgress['phase'] | null | undefined
+  /** Stop clicked; waiting for in-flight hash/chunk work to abort. */
+  stopping?: boolean
 }): string {
   const name = input.fileName?.trim() || 'file'
+  if (input.stopping) return `Stopping ${name}`
   if (input.paused) return `Stopped at ${name}`
   return `${largeUploadPhaseLabel(input.phase)} ${name}`
 }

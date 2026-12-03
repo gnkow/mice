@@ -89,6 +89,15 @@ export type {
   ChunkCleanupResult,
 } from './lib/uploadAbandon.js'
 export {
+  UPLOAD_CANCELED_FAILURE_CLASS,
+  cancelOpenUpload,
+  cancelOutcomeDetail,
+} from './lib/uploadCancel.js'
+export type {
+  CancelOpenUploadDeps,
+  CancelOpenUploadResult,
+} from './lib/uploadCancel.js'
+export {
   parseClientSha256Claim,
   sha256HexOf,
   uploadBlobReader,

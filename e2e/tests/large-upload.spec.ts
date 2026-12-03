@@ -120,6 +120,111 @@ test.describe('upload (unified size-aware flow)', () => {
     }
   })
 
+  test('L-05: Cancel posts BFF cancel during large upload (#189)', async ({
+    page,
+    seededRepo,
+  }) => {
+    await createBranch(seededRepo.namespace, seededRepo.repo, 'cancel-wip', 'main')
+    await mintSession(page, { mfa: true })
+    const chunky = makeChunkyTemp()
+    try {
+      const dialog = await openUploadModal(page, seededRepo, 'cancel-wip')
+      await dialog.locator('input[name="file"]').setInputFiles(chunky)
+      await dialog.getByLabel('Commit message').fill('E2E Cancel hits BFF cancel')
+
+      let cancelPosts = 0
+      await page.route('**/versions/**/cancel', async (route) => {
+        if (route.request().method() === 'POST') cancelPosts += 1
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            status: 'ok',
+            status_message: 'resource_deleted',
+            chunks: 'cleaned',
+          }),
+        })
+      })
+      await page.route('**/versions/**/chunks**', async (route) => {
+        if (route.request().method() !== 'PUT') {
+          await route.continue()
+          return
+        }
+        await new Promise((r) => setTimeout(r, 800))
+        await route.continue()
+      })
+
+      await dialog.getByRole('button', { name: 'Upload' }).click()
+      await expect(dialog.getByRole('button', { name: /^Stop$/i })).toBeVisible({
+        timeout: 60_000,
+      })
+      await dialog.getByRole('button', { name: /^Cancel$/i }).click()
+      await expect(dialog).toBeHidden({ timeout: 30_000 })
+      await expect.poll(() => cancelPosts, { timeout: 15_000 }).toBeGreaterThan(0)
+    } finally {
+      fs.unlinkSync(chunky)
+    }
+  })
+
+  test('L-04: Stop pauses without cancel; Resume continues (#189)', async ({
+    page,
+    seededRepo,
+  }) => {
+    await createBranch(seededRepo.namespace, seededRepo.repo, 'stop-wip', 'main')
+    await mintSession(page, { mfa: true })
+    const chunky = makeChunkyTemp()
+    const chunkyName = path.basename(chunky)
+    try {
+      const dialog = await openUploadModal(page, seededRepo, 'stop-wip')
+      await dialog.locator('input[name="file"]').setInputFiles(chunky)
+      await dialog
+        .getByLabel('Commit message')
+        .fill('E2E Stop then Resume without server cancel')
+
+      let cancelPosts = 0
+      await page.route('**/versions/**/cancel', async (route) => {
+        if (route.request().method() === 'POST') cancelPosts += 1
+        await route.continue()
+      })
+      // Slow first chunk PUTs so Stop is clickable mid-flight.
+      let chunkPuts = 0
+      await page.route('**/versions/**/chunks**', async (route) => {
+        if (route.request().method() !== 'PUT') {
+          await route.continue()
+          return
+        }
+        chunkPuts += 1
+        if (chunkPuts <= 2) await new Promise((r) => setTimeout(r, 800))
+        await route.continue()
+      })
+
+      await dialog.getByRole('button', { name: 'Upload' }).click()
+      await expect(dialog.getByRole('button', { name: /^Stop$/i })).toBeVisible({
+        timeout: 60_000,
+      })
+      await dialog.getByRole('button', { name: /^Stop$/i }).click()
+      await expect(dialog.getByRole('button', { name: /^Resume$/i })).toBeVisible({
+        timeout: 60_000,
+      })
+      await expect(dialog.getByTestId('upload-status')).toContainText(/Stopped/i)
+      // Stay paused briefly — must not auto-resume or POST cancel.
+      await page.waitForTimeout(1500)
+      await expect(dialog.getByRole('button', { name: /^Resume$/i })).toBeVisible()
+      expect(cancelPosts).toBe(0)
+
+      await page.unroute('**/versions/**/chunks**')
+      await dialog.getByRole('button', { name: /^Resume$/i }).click()
+      await completeUploadCeremonyIfShown(page)
+      const ok = page.locator('.manage-files-toast.flash-success, .flash-success').first()
+      await expect(ok).toContainText(/Uploaded 1 file/, { timeout: 120_000 })
+      expect(cancelPosts).toBe(0)
+      await page.goto(repoPath(seededRepo, '/tree/stop-wip'))
+      await expect(fileNameLink(page, chunkyName)).toBeVisible({ timeout: 30_000 })
+    } finally {
+      fs.unlinkSync(chunky)
+    }
+  })
+
   test('L-01: chunked path used for large files', async ({
     page,
     seededRepo,

@@ -25,7 +25,7 @@ export type PathClassification = {
    * Chunked upload phase when this path is create → chunk → complete transport (#167).
    * Absent for non-transfer routes.
    */
-  transferPhase?: 'create' | 'chunk' | 'complete' | 'versions.query' | 'read' | null
+  transferPhase?: 'create' | 'chunk' | 'complete' | 'cancel' | 'versions.query' | 'read' | null
   /**
    * False for unknown mutating routes: the proxy must reject them.
    * They are never written as ledger operations (no `other` catch-all).

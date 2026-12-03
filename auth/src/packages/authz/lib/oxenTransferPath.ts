@@ -8,7 +8,14 @@
  * ADR 0002: push transport authorises as Write; version QUERY stays Read.
  */
 
-export type TransferPhase = 'create' | 'chunk' | 'complete' | 'versions.query' | 'read' | null
+export type TransferPhase =
+  | 'create'
+  | 'chunk'
+  | 'complete'
+  | 'cancel'
+  | 'versions.query'
+  | 'read'
+  | null
 
 export type TransferClassification = {
   /** Audit / ledger action. */
@@ -76,6 +83,16 @@ export function classifyVersionsTransfer(
 
   if (m === 'QUERY') {
     return { action: 'versions.query', recognized: true, phase: 'versions.query' }
+  }
+  // Explicit user cancel (#189) — Write-floor, handled by the BFF (not oxen).
+  if (m === 'POST' && rest.length === 3 && rest[2] === 'cancel' && rest[1] && rest[1] !== 'uploads') {
+    const uploadId = safeDecode(rest[1])
+    return {
+      action: 'commit.upload',
+      recognized: true,
+      phase: 'cancel',
+      detail: { upload_id: uploadId },
+    }
   }
   // Version create / chunk PUT/POST / upload-session parts (authz → push @ write).
   if (m === 'POST' || m === 'PUT') {
