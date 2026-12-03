@@ -169,6 +169,9 @@ services:
     environment:
       PORT: "8080"
       OXEN_UPSTREAM: http://oxen-server:3001
+      # Live free-space backstop for chunked uploads (#184). Same volume as oxen-server;
+      # no boot-time reserved quota size — capacity is whatever the volume has free.
+      OXEN_DATA_DIR: /var/oxen/data
       AUTH_DATA_DIR: /data
       POSTGRES_HOST: postgres
       POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
@@ -235,6 +238,8 @@ services:
       - ./auth:/app
       - auth_node_modules:/app/node_modules
       - auth_data:/data
+      # Shared with oxen-server so the BFF can probe free space (#184). Read-only: oxen owns writes.
+      - oxen-data:/var/oxen/data:ro
       # Mice workspaces: shared per-commit checkout store + overlay upper/work dirs.
       - mice-store:/data/store
       - mice-workspaces:/data/workspaces

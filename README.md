@@ -73,6 +73,13 @@ Change-control ids are minted server-side on regulated mutations. Those same mut
 also require a Part 11 electronic signature (step-up MFA, content hash, immudb record)
 before they run; creates stay exempt.
 
+Chunked uploads use Postgres reservations for namespace/repository policy (#183) plus a **filesystem
+free-space backstop** on the oxen data volume (#184). Compose mounts `oxen-data` read-only into the
+BFF at `OXEN_DATA_DIR` (`/var/oxen/data`). There is no reserved quota size at boot: create refuses
+with `507 filesystem_quota_exceeded` when live free bytes are below the declared upload size.
+Unset `OXEN_DATA_DIR` skips the check. Operator check: `df -h` on the oxen volume (size the volume
+to the capacity you want as the hard ceiling).
+
 Oxen has no auth of its own, so it must only be reachable from the BFF. `compose.yaml` publishes no
 oxen port; the dev-only `compose.override.yaml` (auto-loaded by `docker compose up`) publishes `3001`
 for e2e helpers. Production runs the base file alone:

@@ -117,6 +117,19 @@ export {
 } from './lib/uploadQuota.js'
 export type { DeclaredUploadSize } from './lib/uploadQuota.js'
 export {
+  FILESYSTEM_QUOTA_EXCEEDED,
+  FILESYSTEM_UNAVAILABLE,
+  assertOxenVolumeCapacity,
+  filesystemQuotaDecision,
+  resetOxenFreeSpaceProbe,
+  useOxenFreeSpaceProbe,
+} from './lib/oxenFsBackstop.js'
+export type {
+  FilesystemQuotaDecision,
+  OxenFreeSpaceProbe,
+  OxenVolumeCapacityResult,
+} from './lib/oxenFsBackstop.js'
+export {
   DEFAULT_MAX_CONCURRENT_UPLOADS,
   getTransferLimits,
   normalizeTransferLimitsBody,

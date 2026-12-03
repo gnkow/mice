@@ -11,6 +11,7 @@ import {
   appendAudit,
   appendIntent,
   appendOutcome,
+  assertOxenVolumeCapacity,
   commitUploadQuota,
   hashMismatchOutcomeDetail,
   parseClientSha256Claim,
@@ -87,6 +88,7 @@ import {
   rejectUnsupportedOperation,
   rejectUrlImportDisabled,
   concurrentUploadsExceededBody,
+  filesystemQuotaExceededBody,
   storageQuotaExceededBody,
   uploadTooLargeBody,
 } from './proxyReject.js'
@@ -600,6 +602,61 @@ export async function proxyToOxen(
     typeof classified.detail?.upload_id === 'string'
       ? classified.detail.upload_id
       : undefined
+
+  // #184 / Q13: live free-space backstop on oxen volume (no boot-time reserved size).
+  if (
+    mutating &&
+    transferPlan.mode === 'open_intent' &&
+    createDeclaredBytes !== undefined &&
+    physicalRepo &&
+    quotaUploadId
+  ) {
+    const fsCapacity = await assertOxenVolumeCapacity(createDeclaredBytes)
+    if (!fsCapacity.ok) {
+      openIntentKey = undefined
+      if (fsCapacity.code === 'filesystem_quota_exceeded') {
+        const fields = auditFields(507)
+        await writeOutcome({
+          ...fields,
+          change: EMPTY_AUDIT_CHANGE,
+          detail: {
+            ...fields.detail,
+            reason: 'filesystem_quota_exceeded',
+            available_bytes: fsCapacity.availableBytes,
+            requested_bytes: fsCapacity.requestedBytes,
+          },
+        })
+        return new Response(
+          filesystemQuotaExceededBody({
+            availableBytes: fsCapacity.availableBytes,
+            requestedBytes: fsCapacity.requestedBytes,
+          }),
+          { status: 507, headers: { 'content-type': 'application/json' } },
+        )
+      }
+      const fields = auditFields(503)
+      await writeOutcome({
+        ...fields,
+        change: EMPTY_AUDIT_CHANGE,
+        detail: {
+          ...fields.detail,
+          reason: 'filesystem_unavailable',
+          error: fsCapacity.detail,
+        },
+      })
+      return new Response(
+        JSON.stringify({
+          status: 'error',
+          status_message: 'unavailable',
+          error: {
+            detail: 'Cannot read free space on the oxen data volume',
+            code: 'filesystem_unavailable',
+          },
+        }),
+        { status: 503, headers: { 'content-type': 'application/json' } },
+      )
+    }
+  }
 
   // #183 / Q13: reserve stored-bytes quota after physical map (FOR UPDATE admits).
   if (

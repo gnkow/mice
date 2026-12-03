@@ -90,6 +90,23 @@ export function storageQuotaExceededBody(input: {
   })
 }
 
+/** Oxen volume free space cannot fit the declared create size (#184). */
+export function filesystemQuotaExceededBody(input: {
+  availableBytes: number
+  requestedBytes: number
+}): string {
+  return JSON.stringify({
+    status: 'error',
+    status_message: 'insufficient_storage',
+    error: {
+      detail: 'Upload would exceed free space on the oxen data volume',
+      code: 'filesystem_quota_exceeded',
+      available_bytes: input.availableBytes,
+      requested_bytes: input.requestedBytes,
+    },
+  })
+}
+
 /** Declared create size over NS/REPO max upload bytes (#183). */
 export function uploadTooLargeBody(input: {
   limitBytes: number
