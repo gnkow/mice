@@ -140,10 +140,16 @@ export type {
 } from './lib/oxenFsBackstop.js'
 export {
   DEFAULT_MAX_CONCURRENT_UPLOADS,
+  DEFAULT_ZIP_MAX_DEPTH,
+  DEFAULT_ZIP_MAX_ENTRIES,
+  DEFAULT_ZIP_MAX_RATIO,
+  DEFAULT_ZIP_MAX_UNCOMPRESSED_BYTES,
   getTransferLimits,
+  normalizePositiveInt,
   normalizeTransferLimitsBody,
   parseConcurrentEnv,
   parseOptionalByteEnv,
+  parsePositiveIntEnv,
   productDefaultTransferLimits,
   resetTransferLimitsToDefaults,
   seedTransferLimitsFromEnv,

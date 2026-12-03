@@ -14,7 +14,7 @@ import {
 
 const adminOnly = instanceGate('instance.admin')
 
-/** Instance admin: NS/REPO upload storage + concurrent + max-bytes limits (#183). */
+/** Instance admin: NS/REPO upload storage + concurrent + max-bytes + zip unpack caps (#183, #174). */
 export function registerTransferLimitsRoutes(app: Hono, { audit }: AuditDep): void {
   app.get('/auth/admin/transfer-limits', guarded({ gate: adminOnly }, async ({ c }) => {
     return c.json(await getTransferLimits())

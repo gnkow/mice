@@ -193,6 +193,59 @@ export async function rejectBodyTooLarge(
   )
 }
 
+/** Zip unpack scan exceeded size/ratio/count/depth limits (#174). */
+export async function rejectZipUnpackLimits(
+  user: SessionUser,
+  via: AuditVia,
+  method: string,
+  pathname: string,
+  decision: {
+    code: string
+    detail: string
+    limit: number
+    actual: number
+    stats: {
+      entries: number
+      maxDepth: number
+      compressedBytes: number
+      uncompressedBytes: number
+    }
+  },
+  scope: { namespace?: string; repo?: string } = {},
+): Promise<Response> {
+  await appendAudit({
+    actor: actorFromUser(user),
+    via,
+    method,
+    path: pathname,
+    status: 422,
+    action: 'request.rejected',
+    change: EMPTY_AUDIT_CHANGE,
+    ...(scope.namespace ? { namespace: scope.namespace } : {}),
+    ...(scope.repo ? { repo: scope.repo } : {}),
+    detail: {
+      reason: 'zip_unpack_limits',
+      code: decision.code,
+      limit: decision.limit,
+      actual: decision.actual,
+      stats: decision.stats,
+    },
+  })
+  return new Response(
+    JSON.stringify({
+      status: 'error',
+      status_message: 'unprocessable',
+      error: {
+        detail: decision.detail,
+        code: decision.code,
+        limit: decision.limit,
+        actual: decision.actual,
+      },
+    }),
+    { status: 422, headers: { 'content-type': 'application/json' } },
+  )
+}
+
 /** Mutating path that is not a known Oxen operation — refuse; do not write an operation audit. */
 export async function rejectUnsupportedOperation(
   user: SessionUser,

@@ -1315,6 +1315,10 @@ export type TransferLimitsResponse = {
   repoMaxConcurrentUploads: number
   nsMaxUploadBytes: number | null
   repoMaxUploadBytes: number | null
+  zipMaxUncompressedBytes: number
+  zipMaxRatio: number
+  zipMaxEntries: number
+  zipMaxDepth: number
   updatedAt: string
   usingDefaults: boolean
 }

@@ -183,6 +183,13 @@
       "when": 1796400000000,
       "tag": "0025_upload_transfer_limits",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1796500000000,
+      "tag": "0026_zip_unpack_transfer_limits",
+      "breakpoints": true
     }
   ]
 }

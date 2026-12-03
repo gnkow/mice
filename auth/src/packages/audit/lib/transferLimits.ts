@@ -1,5 +1,5 @@
 /**
- * Deep module: instance transfer-limit Settings (#183).
+ * Deep module: instance transfer-limit Settings (#183, #174).
  *
  * Postgres singleton is the only runtime source. Env seeds the row once on first
  * read; reset restores product defaults (not live env).
@@ -12,6 +12,12 @@ import { uploadTransferLimits } from '../../../db/schema.js'
 const ROW_ID = 'instance'
 export const DEFAULT_MAX_CONCURRENT_UPLOADS = 5
 
+/** Product defaults for zip unpack caps (#174) — keep in sync with proxy DEFAULT_ZIP_UNPACK_LIMITS. */
+export const DEFAULT_ZIP_MAX_UNCOMPRESSED_BYTES = 2 * 1024 * 1024 * 1024
+export const DEFAULT_ZIP_MAX_RATIO = 100
+export const DEFAULT_ZIP_MAX_ENTRIES = 10_000
+export const DEFAULT_ZIP_MAX_DEPTH = 32
+
 export type TransferLimits = {
   nsStorageQuotaBytes: number | null
   repoStorageQuotaBytes: number | null
@@ -19,6 +25,10 @@ export type TransferLimits = {
   repoMaxConcurrentUploads: number
   nsMaxUploadBytes: number | null
   repoMaxUploadBytes: number | null
+  zipMaxUncompressedBytes: number
+  zipMaxRatio: number
+  zipMaxEntries: number
+  zipMaxDepth: number
   updatedAt: string
   /** True when values match product defaults (not env-seeded values). */
   usingDefaults: boolean
@@ -31,9 +41,13 @@ export type TransferLimitsPatch = {
   repoMaxConcurrentUploads?: number
   nsMaxUploadBytes?: number | null
   repoMaxUploadBytes?: number | null
+  zipMaxUncompressedBytes?: number
+  zipMaxRatio?: number
+  zipMaxEntries?: number
+  zipMaxDepth?: number
 }
 
-/** Product defaults after reset (unlimited sizes, concurrent 5). */
+/** Product defaults after reset (unlimited sizes, concurrent 5, zip unpack caps). */
 export function productDefaultTransferLimits(): Omit<TransferLimits, 'updatedAt' | 'usingDefaults'> {
   return {
     nsStorageQuotaBytes: null,
@@ -42,6 +56,10 @@ export function productDefaultTransferLimits(): Omit<TransferLimits, 'updatedAt'
     repoMaxConcurrentUploads: DEFAULT_MAX_CONCURRENT_UPLOADS,
     nsMaxUploadBytes: null,
     repoMaxUploadBytes: null,
+    zipMaxUncompressedBytes: DEFAULT_ZIP_MAX_UNCOMPRESSED_BYTES,
+    zipMaxRatio: DEFAULT_ZIP_MAX_RATIO,
+    zipMaxEntries: DEFAULT_ZIP_MAX_ENTRIES,
+    zipMaxDepth: DEFAULT_ZIP_MAX_DEPTH,
   }
 }
 
@@ -68,6 +86,16 @@ export function parseConcurrentEnv(
   return n
 }
 
+/** Parse positive int env (zip unpack caps): empty/invalid → fallback. */
+export function parsePositiveIntEnv(raw: string | undefined, fallback: number): number {
+  if (raw == null || raw === '') return fallback
+  const n = Number(raw)
+  if (!Number.isFinite(n) || !Number.isInteger(n) || n < 1 || !Number.isSafeInteger(n)) {
+    return fallback
+  }
+  return n
+}
+
 /** Install-time seed from env (first row only). */
 export function seedTransferLimitsFromEnv(
   env: NodeJS.ProcessEnv = process.env,
@@ -79,6 +107,13 @@ export function seedTransferLimitsFromEnv(
     repoMaxConcurrentUploads: parseConcurrentEnv(env.REPO_MAX_CONCURRENT_UPLOADS),
     nsMaxUploadBytes: parseOptionalByteEnv(env.NS_MAX_UPLOAD_BYTES),
     repoMaxUploadBytes: parseOptionalByteEnv(env.REPO_MAX_UPLOAD_BYTES),
+    zipMaxUncompressedBytes: parsePositiveIntEnv(
+      env.TRANSFER_ZIP_MAX_UNCOMPRESSED_BYTES,
+      DEFAULT_ZIP_MAX_UNCOMPRESSED_BYTES,
+    ),
+    zipMaxRatio: parsePositiveIntEnv(env.TRANSFER_ZIP_MAX_RATIO, DEFAULT_ZIP_MAX_RATIO),
+    zipMaxEntries: parsePositiveIntEnv(env.TRANSFER_ZIP_MAX_ENTRIES, DEFAULT_ZIP_MAX_ENTRIES),
+    zipMaxDepth: parsePositiveIntEnv(env.TRANSFER_ZIP_MAX_DEPTH, DEFAULT_ZIP_MAX_DEPTH),
   }
 }
 
@@ -92,7 +127,11 @@ function sameLimits(
     a.nsMaxConcurrentUploads === b.nsMaxConcurrentUploads &&
     a.repoMaxConcurrentUploads === b.repoMaxConcurrentUploads &&
     a.nsMaxUploadBytes === b.nsMaxUploadBytes &&
-    a.repoMaxUploadBytes === b.repoMaxUploadBytes
+    a.repoMaxUploadBytes === b.repoMaxUploadBytes &&
+    a.zipMaxUncompressedBytes === b.zipMaxUncompressedBytes &&
+    a.zipMaxRatio === b.zipMaxRatio &&
+    a.zipMaxEntries === b.zipMaxEntries &&
+    a.zipMaxDepth === b.zipMaxDepth
   )
 }
 
@@ -104,6 +143,10 @@ function fromRow(row: typeof uploadTransferLimits.$inferSelect): TransferLimits 
     repoMaxConcurrentUploads: row.repoMaxConcurrentUploads,
     nsMaxUploadBytes: row.nsMaxUploadBytes ?? null,
     repoMaxUploadBytes: row.repoMaxUploadBytes ?? null,
+    zipMaxUncompressedBytes: row.zipMaxUncompressedBytes,
+    zipMaxRatio: row.zipMaxRatio,
+    zipMaxEntries: row.zipMaxEntries,
+    zipMaxDepth: row.zipMaxDepth,
   }
   return {
     ...values,
@@ -168,6 +211,17 @@ export function normalizeConcurrent(
   return raw
 }
 
+/** Positive integer ≥ 1 (zip unpack caps). */
+export function normalizePositiveInt(
+  raw: unknown,
+  field: string,
+): number | { error: string } {
+  if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 1 || !Number.isSafeInteger(raw)) {
+    return { error: `${field} must be a positive integer` }
+  }
+  return raw
+}
+
 /** Validate and apply a full Settings body. */
 export function normalizeTransferLimitsBody(
   body: unknown,
@@ -210,6 +264,18 @@ export function normalizeTransferLimitsBody(
   )
   if (typeof repoMaxConcurrentUploads === 'object') return repoMaxConcurrentUploads
 
+  const zipMaxUncompressedBytes = normalizePositiveInt(
+    raw.zipMaxUncompressedBytes,
+    'zipMaxUncompressedBytes',
+  )
+  if (typeof zipMaxUncompressedBytes === 'object') return zipMaxUncompressedBytes
+  const zipMaxRatio = normalizePositiveInt(raw.zipMaxRatio, 'zipMaxRatio')
+  if (typeof zipMaxRatio === 'object') return zipMaxRatio
+  const zipMaxEntries = normalizePositiveInt(raw.zipMaxEntries, 'zipMaxEntries')
+  if (typeof zipMaxEntries === 'object') return zipMaxEntries
+  const zipMaxDepth = normalizePositiveInt(raw.zipMaxDepth, 'zipMaxDepth')
+  if (typeof zipMaxDepth === 'object') return zipMaxDepth
+
   return {
     nsStorageQuotaBytes: nsStorageQuotaBytes as number | null,
     repoStorageQuotaBytes: repoStorageQuotaBytes as number | null,
@@ -217,6 +283,10 @@ export function normalizeTransferLimitsBody(
     repoMaxConcurrentUploads,
     nsMaxUploadBytes: nsMaxUploadBytes as number | null,
     repoMaxUploadBytes: repoMaxUploadBytes as number | null,
+    zipMaxUncompressedBytes,
+    zipMaxRatio,
+    zipMaxEntries,
+    zipMaxDepth,
   }
 }
 
@@ -241,5 +311,9 @@ export function transferLimitsSnapshot(
     repoMaxConcurrentUploads: limits.repoMaxConcurrentUploads,
     nsMaxUploadBytes: limits.nsMaxUploadBytes,
     repoMaxUploadBytes: limits.repoMaxUploadBytes,
+    zipMaxUncompressedBytes: limits.zipMaxUncompressedBytes,
+    zipMaxRatio: limits.zipMaxRatio,
+    zipMaxEntries: limits.zipMaxEntries,
+    zipMaxDepth: limits.zipMaxDepth,
   }
 }

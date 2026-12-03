@@ -89,6 +89,7 @@ import {
   changeUnavailableResponse,
   noChangeResponse,
   rejectBodyTooLarge,
+  rejectZipUnpackLimits,
   rejectUnclassifiedWrite,
   rejectUnsupportedOperation,
   rejectUrlImportDisabled,
@@ -167,6 +168,7 @@ export async function proxyToOxen(
     restoreFrom,
     rejection,
     bodyTooLargeMaxBytes,
+    zipUnpackRejection,
   } = await interpretRequestBody(c, user, method, pathname, url.searchParams, reqHeaders)
 
   const decision = await authorizeApiRequest({
@@ -199,6 +201,21 @@ export async function proxyToOxen(
       method,
       pathname,
       bodyTooLargeMaxBytes ?? 0,
+      {
+        namespace: classified.namespace ?? createNs,
+        repo: classified.repo ?? createRepo,
+      },
+    )
+  }
+
+  if (rejection === 'zip_unpack_limits' && zipUnpackRejection) {
+    const classified = interpretRequest(method, pathname)
+    return rejectZipUnpackLimits(
+      user,
+      via,
+      method,
+      pathname,
+      zipUnpackRejection,
       {
         namespace: classified.namespace ?? createNs,
         repo: classified.repo ?? createRepo,

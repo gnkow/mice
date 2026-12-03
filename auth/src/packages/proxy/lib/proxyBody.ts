@@ -1,7 +1,12 @@
 import type { Context } from 'hono'
 import { hasAuthorQueryParam, injectAuthorFormData, injectAuthorJson, isAuthorFreeBinaryRoute } from '../../authentication/index.js'
 import type { SessionUser } from '../../authentication/principal.js'
-import { extractMessageFromForm, extractMessageFromJson, extractRepoCreateFromJson } from '../../audit/index.js'
+import {
+  extractMessageFromForm,
+  extractMessageFromJson,
+  extractRepoCreateFromJson,
+  getTransferLimits,
+} from '../../audit/index.js'
 import {
   BodyTooLargeError,
   collectBytesWithLimit,
@@ -11,6 +16,11 @@ import {
   parseContentLength,
   transferBodyKind,
 } from './transferBodyLimits.js'
+import type { ZipUnpackLimitDecision } from './zipUnpackLimits.js'
+import { zipUnpackLimitsFromSettings } from './zipUnpackLimits.js'
+import { scanZipUnpackLimits } from './zipUnpackScan.js'
+
+export type ZipUnpackRejection = Extract<ZipUnpackLimitDecision, { allow: false }>
 
 /** What the proxy learned from the request body, with author fields forced to the Principal. */
 export type InterpretedBody = {
@@ -31,6 +41,8 @@ export type InterpretedBody = {
   rejection?: string
   /** When rejection is body_too_large, the cap that was exceeded (#166). */
   bodyTooLargeMaxBytes?: number
+  /** When rejection is zip_unpack_limits, the scan decision (#174). */
+  zipUnpackRejection?: ZipUnpackRejection
 }
 
 export async function interpretRequestBody(
@@ -56,6 +68,7 @@ export async function interpretRequestBody(
   let restoreFrom: string | undefined
   let rejection: string | undefined
   let bodyTooLargeMaxBytes: number | undefined
+  let zipUnpackRejection: ZipUnpackRejection | undefined
   const contentLength = parseContentLength(c.req.header('content-length'))
 
   if (method !== 'GET' && method !== 'HEAD') {
@@ -73,7 +86,7 @@ export async function interpretRequestBody(
             // Cap while reading so a missing/lying Content-Length cannot OOM the BFF.
             const bytes = await collectBytesWithLimit(c.req.raw.body, maxBytes)
             const ctHeader = c.req.header('content-type') ?? 'multipart/form-data'
-            form = await new Response(bytes, {
+            form = await new Response(Buffer.from(bytes), {
               headers: { 'content-type': ctHeader },
             }).formData()
           }
@@ -89,6 +102,21 @@ export async function interpretRequestBody(
         }
       }
       if (form) {
+        if (transferKind === 'zip_import' && !rejection) {
+          const zipFile = form.get('file')
+          if (zipFile != null && typeof zipFile !== 'string') {
+            const zipBytes = Buffer.from(await zipFile.arrayBuffer())
+            const settings = await getTransferLimits()
+            const decision = scanZipUnpackLimits(
+              zipBytes,
+              zipUnpackLimitsFromSettings(settings),
+            )
+            if (!decision.allow) {
+              rejection = 'zip_unpack_limits'
+              zipUnpackRejection = decision
+            }
+          }
+        }
         message = extractMessageFromForm(form)
         const copyField = form.get('copy_from')
         if (typeof copyField === 'string' && copyField.trim()) {
@@ -205,5 +233,6 @@ export async function interpretRequestBody(
     restoreFrom,
     rejection,
     ...(bodyTooLargeMaxBytes != null ? { bodyTooLargeMaxBytes } : {}),
+    ...(zipUnpackRejection != null ? { zipUnpackRejection } : {}),
   }
 }

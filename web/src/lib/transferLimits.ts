@@ -7,6 +7,10 @@ export type TransferLimits = {
   repoMaxConcurrentUploads: number
   nsMaxUploadBytes: number | null
   repoMaxUploadBytes: number | null
+  zipMaxUncompressedBytes: number
+  zipMaxRatio: number
+  zipMaxEntries: number
+  zipMaxDepth: number
   updatedAt: string
   usingDefaults: boolean
 }
@@ -58,6 +62,19 @@ export function parseConcurrentField(
   const n = Number(trimmed)
   if (!Number.isFinite(n) || !Number.isInteger(n) || n < 0) {
     return { ok: false, error: 'Concurrent uploads must be a non-negative integer' }
+  }
+  return { ok: true, value: n }
+}
+
+/** Positive integer ≥ 1 for zip unpack caps (required; no empty/unlimited). */
+export function parsePositiveIntField(
+  raw: string,
+  label: string,
+): { ok: true; value: number } | { ok: false; error: string } {
+  const trimmed = raw.trim()
+  const n = Number(trimmed)
+  if (!Number.isFinite(n) || !Number.isInteger(n) || n < 1) {
+    return { ok: false, error: `${label} must be a positive integer` }
   }
   return { ok: true, value: n }
 }

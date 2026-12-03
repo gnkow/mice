@@ -1243,6 +1243,11 @@ export const uploadTransferLimits = pgTable('upload_transfer_limits', {
   repoMaxConcurrentUploads: integer('repo_max_concurrent_uploads').notNull(),
   nsMaxUploadBytes: bigint('ns_max_upload_bytes', { mode: 'number' }),
   repoMaxUploadBytes: bigint('repo_max_upload_bytes', { mode: 'number' }),
+  /** Zip unpack caps (#174) — always positive; seeded from TRANSFER_ZIP_* once. */
+  zipMaxUncompressedBytes: bigint('zip_max_uncompressed_bytes', { mode: 'number' }).notNull(),
+  zipMaxRatio: integer('zip_max_ratio').notNull(),
+  zipMaxEntries: integer('zip_max_entries').notNull(),
+  zipMaxDepth: integer('zip_max_depth').notNull(),
   updatedAt: ts('updated_at').notNull(),
 })
 

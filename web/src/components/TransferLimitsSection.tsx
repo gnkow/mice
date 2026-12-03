@@ -11,21 +11,24 @@ import {
   bytesToDisplay,
   displayToBytes,
   parseConcurrentField,
+  parsePositiveIntField,
   preferUnit,
   type ByteUnit,
 } from '../lib/transferLimits'
 
-type Scope = 'namespace' | 'repository'
+type Scope = 'namespace' | 'repository' | 'zip'
 
 type ByteFieldKey =
   | 'nsStorageQuotaBytes'
   | 'repoStorageQuotaBytes'
   | 'nsMaxUploadBytes'
   | 'repoMaxUploadBytes'
+  | 'zipMaxUncompressedBytes'
 
 const SCOPES: { id: Scope; label: string }[] = [
   { id: 'namespace', label: 'Namespace' },
   { id: 'repository', label: 'Repository' },
+  { id: 'zip', label: 'Zip unpack' },
 ]
 
 function tabId(scope: Scope) {
@@ -36,7 +39,7 @@ function panelId(scope: Scope) {
   return `transfer-limits-panel-${scope}`
 }
 
-/** Instance admin: NS/REPO upload storage, size, and concurrent session caps (#183). */
+/** Instance admin: NS/REPO upload storage, size, concurrent, and zip unpack caps (#183, #174). */
 export function TransferLimitsSection() {
   const state = useAsync((signal) => fetchTransferLimits(signal), [])
   const [scope, setScope] = useState<Scope>('namespace')
@@ -46,11 +49,16 @@ export function TransferLimitsSection() {
   const [repoMaxUpload, setRepoMaxUpload] = useState('')
   const [nsConcurrent, setNsConcurrent] = useState('5')
   const [repoConcurrent, setRepoConcurrent] = useState('5')
+  const [zipUncompressed, setZipUncompressed] = useState('')
+  const [zipRatio, setZipRatio] = useState('100')
+  const [zipEntries, setZipEntries] = useState('10000')
+  const [zipDepth, setZipDepth] = useState('32')
   const [units, setUnits] = useState<Record<ByteFieldKey, ByteUnit>>({
     nsStorageQuotaBytes: 'GiB',
     repoStorageQuotaBytes: 'GiB',
     nsMaxUploadBytes: 'GiB',
     repoMaxUploadBytes: 'GiB',
+    zipMaxUncompressedBytes: 'GiB',
   })
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -65,6 +73,7 @@ export function TransferLimitsSection() {
       repoStorageQuotaBytes: preferUnit(data.repoStorageQuotaBytes),
       nsMaxUploadBytes: preferUnit(data.nsMaxUploadBytes),
       repoMaxUploadBytes: preferUnit(data.repoMaxUploadBytes),
+      zipMaxUncompressedBytes: preferUnit(data.zipMaxUncompressedBytes),
     }
     setUnits(nextUnits)
     setNsStorage(bytesToDisplay(data.nsStorageQuotaBytes, nextUnits.nsStorageQuotaBytes))
@@ -73,6 +82,12 @@ export function TransferLimitsSection() {
     setRepoMaxUpload(bytesToDisplay(data.repoMaxUploadBytes, nextUnits.repoMaxUploadBytes))
     setNsConcurrent(String(data.nsMaxConcurrentUploads))
     setRepoConcurrent(String(data.repoMaxConcurrentUploads))
+    setZipUncompressed(
+      bytesToDisplay(data.zipMaxUncompressedBytes, nextUnits.zipMaxUncompressedBytes),
+    )
+    setZipRatio(String(data.zipMaxRatio))
+    setZipEntries(String(data.zipMaxEntries))
+    setZipDepth(String(data.zipMaxDepth))
     setUsingDefaults(data.usingDefaults)
   }
 
@@ -98,6 +113,7 @@ export function TransferLimitsSection() {
     hint: string
     value: string
     setValue: (v: string) => void
+    placeholder?: string
   }) {
     return (
       <label className="ns-settings-field transfer-limits-field">
@@ -112,7 +128,7 @@ export function TransferLimitsSection() {
               input.setValue(ev.target.value)
               setSaved(false)
             }}
-            placeholder="Unlimited"
+            placeholder={input.placeholder ?? 'Unlimited'}
             aria-label={input.label}
           />
           <select
@@ -122,7 +138,7 @@ export function TransferLimitsSection() {
               const next = ev.target.value as ByteUnit
               const currentBytes = displayToBytes(input.value, units[input.fieldKey])
               setUnits((u) => ({ ...u, [input.fieldKey]: next }))
-              if (currentBytes.ok) {
+              if (currentBytes.ok && currentBytes.bytes != null) {
                 input.setValue(bytesToDisplay(currentBytes.bytes, next))
               }
               setSaved(false)
@@ -142,17 +158,22 @@ export function TransferLimitsSection() {
     setError(null)
     setSaved(false)
 
-    const pairs: { key: ByteFieldKey; raw: string }[] = [
+    const pairs: { key: ByteFieldKey; raw: string; required?: boolean }[] = [
       { key: 'nsStorageQuotaBytes', raw: nsStorage },
       { key: 'repoStorageQuotaBytes', raw: repoStorage },
       { key: 'nsMaxUploadBytes', raw: nsMaxUpload },
       { key: 'repoMaxUploadBytes', raw: repoMaxUpload },
+      { key: 'zipMaxUncompressedBytes', raw: zipUncompressed, required: true },
     ]
     const bytes: Partial<Record<ByteFieldKey, number | null>> = {}
-    for (const { key, raw } of pairs) {
+    for (const { key, raw, required } of pairs) {
       const parsed = displayToBytes(raw, units[key])
       if (!parsed.ok) {
         setError(parsed.error)
+        return
+      }
+      if (required && (parsed.bytes == null || parsed.bytes < 1)) {
+        setError('Zip max uncompressed size must be a positive value')
         return
       }
       bytes[key] = parsed.bytes
@@ -167,6 +188,21 @@ export function TransferLimitsSection() {
       setError(repoC.error)
       return
     }
+    const ratio = parsePositiveIntField(zipRatio, 'Compression ratio')
+    if (!ratio.ok) {
+      setError(ratio.error)
+      return
+    }
+    const entries = parsePositiveIntField(zipEntries, 'Max entries')
+    if (!entries.ok) {
+      setError(entries.error)
+      return
+    }
+    const depth = parsePositiveIntField(zipDepth, 'Max path depth')
+    if (!depth.ok) {
+      setError(depth.error)
+      return
+    }
     setSaving(true)
     try {
       const next = await saveTransferLimits({
@@ -176,6 +212,10 @@ export function TransferLimitsSection() {
         repoMaxUploadBytes: bytes.repoMaxUploadBytes ?? null,
         nsMaxConcurrentUploads: nsC.value,
         repoMaxConcurrentUploads: repoC.value,
+        zipMaxUncompressedBytes: bytes.zipMaxUncompressedBytes as number,
+        zipMaxRatio: ratio.value,
+        zipMaxEntries: entries.value,
+        zipMaxDepth: depth.value,
       })
       applyLoaded(next)
       setSaved(true)
@@ -210,8 +250,9 @@ export function TransferLimitsSection() {
             Upload limits
           </h2>
           <p className="muted small">
-            Defaults for chunked uploads. Empty size fields mean unlimited; 0 blocks. When both
-            namespace and repository caps are set, the tighter limit wins.
+            Defaults for chunked uploads and zip import unpack. Empty size fields mean unlimited; 0
+            blocks. When both namespace and repository caps are set, the tighter limit wins. Zip
+            unpack caps always apply instance-wide.
           </p>
         </div>
       </div>
@@ -241,44 +282,113 @@ export function TransferLimitsSection() {
             ))}
           </div>
 
-          <div
-            role="tabpanel"
-            id={panelId(scope)}
-            aria-labelledby={tabId(scope)}
-            className="transfer-limits-panel"
-          >
-            {renderByteField({
-              fieldKey: storageKey,
-              label: 'Storage quota',
-              hint: 'Cap on stored bytes (open reservations plus completed uploads).',
-              value: storageValue,
-              setValue: setStorageValue,
-            })}
-            {renderByteField({
-              fieldKey: maxUploadKey,
-              label: 'Max upload size',
-              hint: 'Cap on the declared size of a single upload create.',
-              value: maxUploadValue,
-              setValue: setMaxUploadValue,
-            })}
-            <label className="ns-settings-field transfer-limits-field">
-              <span className="ns-settings-label">Concurrent uploads</span>
-              <span className="muted small">
-                Open create→complete sessions at once (default 5; 0 blocks).
-              </span>
-              <input
-                type="number"
-                min={0}
-                step={1}
-                value={concurrentValue}
-                onChange={(ev) => {
-                  setConcurrentValue(ev.target.value)
-                  setSaved(false)
-                }}
-                aria-label="Concurrent uploads"
-              />
-            </label>
-          </div>
+          {scope !== 'zip' ? (
+            <div
+              role="tabpanel"
+              id={panelId(scope)}
+              aria-labelledby={tabId(scope)}
+              className="transfer-limits-panel"
+            >
+              {renderByteField({
+                fieldKey: storageKey,
+                label: 'Storage quota',
+                hint: 'Cap on stored bytes (open reservations plus completed uploads).',
+                value: storageValue,
+                setValue: setStorageValue,
+              })}
+              {renderByteField({
+                fieldKey: maxUploadKey,
+                label: 'Max upload size',
+                hint: 'Cap on the declared size of a single upload create.',
+                value: maxUploadValue,
+                setValue: setMaxUploadValue,
+              })}
+              <label className="ns-settings-field transfer-limits-field">
+                <span className="ns-settings-label">Concurrent uploads</span>
+                <span className="muted small">
+                  Open create→complete sessions at once (default 5; 0 blocks).
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  step={1}
+                  value={concurrentValue}
+                  onChange={(ev) => {
+                    setConcurrentValue(ev.target.value)
+                    setSaved(false)
+                  }}
+                  aria-label="Concurrent uploads"
+                />
+              </label>
+            </div>
+          ) : (
+            <div
+              role="tabpanel"
+              id={panelId('zip')}
+              aria-labelledby={tabId('zip')}
+              className="transfer-limits-panel"
+            >
+              {renderByteField({
+                fieldKey: 'zipMaxUncompressedBytes',
+                label: 'Max uncompressed size',
+                hint: 'Total expanded size across all zip file entries (default 2 GiB).',
+                value: zipUncompressed,
+                setValue: setZipUncompressed,
+                placeholder: '2',
+              })}
+              <label className="ns-settings-field transfer-limits-field">
+                <span className="ns-settings-label">Max compression ratio</span>
+                <span className="muted small">
+                  Uncompressed ÷ compressed (zip-bomb detector; default 100).
+                </span>
+                <input
+                  type="number"
+                  min={1}
+                  step={1}
+                  value={zipRatio}
+                  onChange={(ev) => {
+                    setZipRatio(ev.target.value)
+                    setSaved(false)
+                  }}
+                  aria-label="Max compression ratio"
+                />
+              </label>
+              <label className="ns-settings-field transfer-limits-field">
+                <span className="ns-settings-label">Max file entries</span>
+                <span className="muted small">
+                  File entries in the archive, directories excluded (default 10 000).
+                </span>
+                <input
+                  type="number"
+                  min={1}
+                  step={1}
+                  value={zipEntries}
+                  onChange={(ev) => {
+                    setZipEntries(ev.target.value)
+                    setSaved(false)
+                  }}
+                  aria-label="Max file entries"
+                />
+              </label>
+              <label className="ns-settings-field transfer-limits-field">
+                <span className="ns-settings-label">Max path depth</span>
+                <span className="muted small">
+                  Path segments in any entry name (default 32).
+                </span>
+                <input
+                  type="number"
+                  min={1}
+                  step={1}
+                  value={zipDepth}
+                  onChange={(ev) => {
+                    setZipDepth(ev.target.value)
+                    setSaved(false)
+                  }}
+                  aria-label="Max path depth"
+                />
+              </label>
+            </div>
+          )}
 
           {error && (
             <p className="flash flash-error" role="alert">
@@ -287,7 +397,7 @@ export function TransferLimitsSection() {
           )}
           {saved && !error && (
             <p className="flash flash-success" role="status">
-              Saved{usingDefaults ? ' — product defaults' : ''} (both scopes).
+              Saved{usingDefaults ? ' — product defaults' : ''} (all tabs).
             </p>
           )}
 
