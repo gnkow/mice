@@ -72,6 +72,10 @@
     {
       "number": 175,
       "comment": "Deep-manual ship (#175). Zip import refuses symlink / absolute / parent-relative / case-collision entries before oxen; audited 422 with entry + entry_class (reason zip_special_entry). Tests zipSpecialEntries.*. Commit adbdf72."
+    },
+    {
+      "number": 176,
+      "comment": "Deep-manual ship (#176). Transfer Outcomes carry mice.transfer_manifest.v1 with per-file SHA-256 and client_asserted name/mtime (chunked + zip). Client sends client_mtime at create; Audit HashEvidence shows manifest. Tests transferManifest.* + uploadSha256.http. Commit 2c72bc0."
     }
   ],
   "leave_open": [
