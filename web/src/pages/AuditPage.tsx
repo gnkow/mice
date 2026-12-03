@@ -1024,6 +1024,22 @@ function HashEvidence({ event }: { event: AuditEvent }) {
     typeof event.detail?.sha256 === 'string' ? event.detail.sha256.trim() : ''
   const claim =
     typeof event.detail?.sha256_claim === 'string' ? event.detail.sha256_claim.trim() : ''
+  const transferManifest =
+    event.detail?.transfer_manifest &&
+    typeof event.detail.transfer_manifest === 'object' &&
+    !Array.isArray(event.detail.transfer_manifest)
+      ? (event.detail.transfer_manifest as {
+          kind?: string
+          files?: Array<{
+            path?: string
+            sha256?: string
+            client_asserted?: { name?: string; mtime?: string }
+          }>
+        })
+      : null
+  const manifestFiles = Array.isArray(transferManifest?.files)
+    ? transferManifest.files
+    : []
   const failureClass =
     typeof event.detail?.failure_class === 'string'
       ? event.detail.failure_class.trim()
@@ -1031,8 +1047,8 @@ function HashEvidence({ event }: { event: AuditEvent }) {
   const ok = event.detail?.sha256_ok === true
   const abandoned = failureClass === 'transfer.upload_abandoned'
   const canceled = failureClass === 'transfer.upload_canceled'
-  if (!digest && !claim && !abandoned && !canceled) return null
-  const shown = digest || claim
+  if (!digest && !claim && !abandoned && !canceled && manifestFiles.length === 0) return null
+  const shown = digest || claim || manifestFiles[0]?.sha256 || ''
   const short = shown
     ? shown.length > 16
       ? `${shown.slice(0, 12)}…`
@@ -1041,7 +1057,9 @@ function HashEvidence({ event }: { event: AuditEvent }) {
       ? 'Abandoned'
       : canceled
         ? 'Canceled'
-        : ''
+        : manifestFiles.length
+          ? `${manifestFiles.length} file${manifestFiles.length === 1 ? '' : 's'}`
+          : ''
   const statusLabel = abandoned
     ? 'Abandoned'
     : canceled
@@ -1050,8 +1068,16 @@ function HashEvidence({ event }: { event: AuditEvent }) {
         ? 'Verified'
         : digest
           ? 'Mismatch'
-          : 'Claimed'
-  const buttonLabel = abandoned ? 'Abandoned' : canceled ? 'Canceled' : 'SHA-256'
+          : manifestFiles.length
+            ? 'Manifest'
+            : 'Claimed'
+  const buttonLabel = abandoned
+    ? 'Abandoned'
+    : canceled
+      ? 'Canceled'
+      : manifestFiles.length
+        ? 'Manifest'
+        : 'SHA-256'
   const modalTitle = abandoned
     ? 'Upload abandoned'
     : canceled
@@ -1122,6 +1148,32 @@ function HashEvidence({ event }: { event: AuditEvent }) {
                   <dt className="muted">Client claim</dt>
                   <dd className="mono" data-testid="hash-evidence-claim">
                     {claim}
+                  </dd>
+                </div>
+              ) : null}
+              {manifestFiles.length > 0 ? (
+                <div>
+                  <dt className="muted">Transfer manifest</dt>
+                  <dd data-testid="hash-evidence-manifest">
+                    <p className="muted small">
+                      {transferManifest?.kind ?? 'transfer'} · {manifestFiles.length} file
+                      {manifestFiles.length === 1 ? '' : 's'}. Name and mtime are
+                      client-asserted.
+                    </p>
+                    <ul className="hash-evidence-manifest-list">
+                      {manifestFiles.slice(0, 20).map((f, i) => (
+                        <li key={`${f.path ?? 'f'}-${i}`} className="mono small">
+                          {(f.path || f.client_asserted?.name || 'file') +
+                            (f.sha256 ? ` · ${f.sha256.slice(0, 12)}…` : '') +
+                            (f.client_asserted?.mtime
+                              ? ` · mtime ${f.client_asserted.mtime}`
+                              : '')}
+                        </li>
+                      ))}
+                      {manifestFiles.length > 20 ? (
+                        <li className="muted small">…and {manifestFiles.length - 20} more</li>
+                      ) : null}
+                    </ul>
                   </dd>
                 </div>
               ) : null}

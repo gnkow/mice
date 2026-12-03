@@ -2,11 +2,13 @@ import type { Context } from 'hono'
 import { hasAuthorQueryParam, injectAuthorFormData, injectAuthorJson, isAuthorFreeBinaryRoute } from '../../authentication/index.js'
 import type { SessionUser } from '../../authentication/principal.js'
 import {
+  buildZipImportManifest,
   extractMessageFromForm,
   extractMessageFromJson,
   extractRepoCreateFromJson,
   getTransferLimits,
 } from '../../audit/index.js'
+import type { TransferManifest } from '../../audit/index.js'
 import {
   BodyTooLargeError,
   collectBytesWithLimit,
@@ -43,6 +45,8 @@ export type InterpretedBody = {
   bodyTooLargeMaxBytes?: number
   /** When rejection is zip_unpack_limits, the scan decision (#174). */
   zipUnpackRejection?: ZipUnpackRejection
+  /** SHA-256 transfer manifest for a scanned zip import (#176). */
+  zipTransferManifest?: TransferManifest
 }
 
 export async function interpretRequestBody(
@@ -69,6 +73,7 @@ export async function interpretRequestBody(
   let rejection: string | undefined
   let bodyTooLargeMaxBytes: number | undefined
   let zipUnpackRejection: ZipUnpackRejection | undefined
+  let zipTransferManifest: TransferManifest | undefined
   const contentLength = parseContentLength(c.req.header('content-length'))
 
   if (method !== 'GET' && method !== 'HEAD') {
@@ -114,6 +119,9 @@ export async function interpretRequestBody(
             if (!decision.allow) {
               rejection = 'zip_unpack_limits'
               zipUnpackRejection = decision
+            } else {
+              const manifest = buildZipImportManifest(zipBytes)
+              if (manifest) zipTransferManifest = manifest
             }
           }
         }
@@ -234,5 +242,6 @@ export async function interpretRequestBody(
     rejection,
     ...(bodyTooLargeMaxBytes != null ? { bodyTooLargeMaxBytes } : {}),
     ...(zipUnpackRejection != null ? { zipUnpackRejection } : {}),
+    ...(zipTransferManifest != null ? { zipTransferManifest } : {}),
   }
 }

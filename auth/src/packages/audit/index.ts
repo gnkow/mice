@@ -156,6 +156,20 @@ export {
   setTransferLimits,
   transferLimitsSnapshot,
 } from './lib/transferLimits.js'
+export {
+  TRANSFER_MANIFEST_SCHEMA,
+  buildChunkedUploadManifest,
+  buildZipImportManifest,
+  dosDateTimeToIso,
+  parseClientAssertedFileMeta,
+  transferManifestOutcomeDetail,
+} from './lib/transferManifest.js'
+export type {
+  ClientAssertedFileMeta,
+  TransferManifest,
+  TransferManifestFile,
+  TransferManifestKind,
+} from './lib/transferManifest.js'
 export type { TransferLimits, TransferLimitsPatch } from './lib/transferLimits.js'
 export {
   abandonUploadQuota,

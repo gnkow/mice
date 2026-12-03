@@ -1533,6 +1533,8 @@ export async function uploadLargeFile(
             dst_dir: dstDir || undefined,
             // Authoritative integrity claim; BFF verifies at complete (#168).
             sha256: sha256Claim,
+            // Client-asserted original mtime for transfer manifest (#176 / Q15).
+            client_mtime: new Date(file.lastModified).toISOString(),
           },
           signal,
         },

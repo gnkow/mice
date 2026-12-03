@@ -16,6 +16,10 @@ export type UploadIntentRecord = {
   openedAt: number
   /** Lowercase hex claim from create; verified at complete (#168). */
   sha256Claim?: string
+  /** Client-asserted original name from create (#176). */
+  clientAssertedName?: string
+  /** Client-asserted mtime ISO from create (#176). */
+  clientAssertedMtime?: string
 }
 
 export type ExpiredUploadEntry = {
@@ -23,6 +27,8 @@ export type ExpiredUploadEntry = {
   intentId: string
   openedAt: number
   sha256Claim?: string
+  clientAssertedName?: string
+  clientAssertedMtime?: string
 }
 
 export type UploadIntentStore = {
@@ -58,6 +64,12 @@ export function createMemoryUploadIntentStore(): UploadIntentStore {
           intentId: record.intentId,
           openedAt: record.openedAt,
           ...(record.sha256Claim ? { sha256Claim: record.sha256Claim } : {}),
+          ...(record.clientAssertedName
+            ? { clientAssertedName: record.clientAssertedName }
+            : {}),
+          ...(record.clientAssertedMtime
+            ? { clientAssertedMtime: record.clientAssertedMtime }
+            : {}),
         })
       }
       return out
@@ -100,8 +112,14 @@ export type TransferAuditPlan =
   | { mode: 'open_intent'; key: string }
   /** Chunk: proxy with no Intent/Outcome. */
   | { mode: 'skip' }
-  /** Complete: Outcome linked to the create Intent (optional SHA-256 claim from create). */
-  | { mode: 'link_outcome'; intentId: string; sha256Claim?: string }
+  /** Complete: Outcome linked to the create Intent (optional SHA-256 claim + client meta). */
+  | {
+      mode: 'link_outcome'
+      intentId: string
+      sha256Claim?: string
+      clientAssertedName?: string
+      clientAssertedMtime?: string
+    }
   /**
    * User cancel (#189): no new Intent; BFF closes the open create Intent locally.
    */
@@ -154,6 +172,12 @@ export async function planTransferAudit(input: {
     mode: 'link_outcome',
     intentId: record.intentId,
     ...(record.sha256Claim ? { sha256Claim: record.sha256Claim } : {}),
+    ...(record.clientAssertedName
+      ? { clientAssertedName: record.clientAssertedName }
+      : {}),
+    ...(record.clientAssertedMtime
+      ? { clientAssertedMtime: record.clientAssertedMtime }
+      : {}),
   }
 }
 
@@ -162,11 +186,18 @@ export async function rememberUploadIntent(
   key: string,
   intentId: string,
   store: UploadIntentStore = activeStore,
-  opts?: { sha256Claim?: string; openedAt?: number },
+  opts?: {
+    sha256Claim?: string
+    openedAt?: number
+    clientAssertedName?: string
+    clientAssertedMtime?: string
+  },
 ): Promise<void> {
   await store.remember(key, {
     intentId,
     openedAt: opts?.openedAt ?? currentClock.now(),
     ...(opts?.sha256Claim ? { sha256Claim: opts.sha256Claim } : {}),
+    ...(opts?.clientAssertedName ? { clientAssertedName: opts.clientAssertedName } : {}),
+    ...(opts?.clientAssertedMtime ? { clientAssertedMtime: opts.clientAssertedMtime } : {}),
   })
 }

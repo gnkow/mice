@@ -83,10 +83,17 @@ describe('upload SHA-256 claim/verify HTTP (#168)', () => {
     const headers = await iso.sessionHeaders(writer)
     const app = appFor(writer)
 
+    const mtime = '2024-06-15T12:00:00.000Z'
     const createRes = await app.request(CREATE, {
       method: 'POST',
       headers: { ...headers, 'content-type': 'application/json' },
-      body: JSON.stringify({ sha256: DIGEST, hash: UPLOAD, file_name: 'f.bin', size: FILE.length }),
+      body: JSON.stringify({
+        sha256: DIGEST,
+        hash: UPLOAD,
+        file_name: 'f.bin',
+        size: FILE.length,
+        client_mtime: mtime,
+      }),
     })
     assert.equal(createRes.status, 200, await createRes.text())
 
@@ -121,6 +128,20 @@ describe('upload SHA-256 claim/verify HTTP (#168)', () => {
     assert.equal(outcomes[0]!.detail?.sha256, DIGEST)
     assert.equal(outcomes[0]!.detail?.sha256_ok, true)
     assert.equal(outcomes[0]!.intent_id, intents[0]!.id)
+    const manifest = outcomes[0]!.detail?.transfer_manifest as {
+      schema?: string
+      kind?: string
+      files?: Array<{
+        path?: string
+        sha256?: string
+        client_asserted?: { name?: string; mtime?: string }
+      }>
+    }
+    assert.equal(manifest?.schema, 'mice.transfer_manifest.v1')
+    assert.equal(manifest?.kind, 'chunked_upload')
+    assert.equal(manifest?.files?.[0]?.sha256, DIGEST)
+    assert.equal(manifest?.files?.[0]?.client_asserted?.name, 'f.bin')
+    assert.equal(manifest?.files?.[0]?.client_asserted?.mtime, mtime)
   })
 
   it('refuses an invalid SHA-256 claim at create', async () => {

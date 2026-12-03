@@ -15,17 +15,21 @@ import {
   assertOxenVolumeCapacity,
   cancelOpenUpload,
   commitUploadQuota,
+  buildChunkedUploadManifest,
   hashMismatchOutcomeDetail,
+  parseClientAssertedFileMeta,
   parseClientSha256Claim,
   parseDeclaredUploadSize,
   planTransferAudit,
   releaseUploadQuota,
   rememberUploadIntent,
   reserveUploadQuota,
+  transferManifestOutcomeDetail,
   uploadBlobReader,
   uploadIntentStore,
   verifyUploadSha256AtComplete,
 } from '../../audit/index.js'
+import type { TransferManifest } from '../../audit/index.js'
 import { deleteOxenIncompleteVersion } from './oxenIncompleteVersion.js'
 import { auditChainBlocked } from '../../audit/index.js'
 import type { AuditEvent, AuditVia } from '../../audit/index.js'
@@ -169,6 +173,7 @@ export async function proxyToOxen(
     rejection,
     bodyTooLargeMaxBytes,
     zipUnpackRejection,
+    zipTransferManifest,
   } = await interpretRequestBody(c, user, method, pathname, url.searchParams, reqHeaders)
 
   const decision = await authorizeApiRequest({
@@ -327,6 +332,7 @@ export async function proxyToOxen(
 
   let createSha256Claim: string | undefined
   let createDeclaredBytes: number | undefined
+  let createClientAsserted = parseClientAssertedFileMeta(signatureBody)
   if (mutating && transferPlan.mode === 'open_intent') {
     const parsedClaim = parseClientSha256Claim(signatureBody)
     if (!parsedClaim.ok) {
@@ -363,6 +369,8 @@ export async function proxyToOxen(
   let linkedIntentId: string | undefined
   /** SHA-256 claim remembered at create (#168). */
   let linkedSha256Claim: string | undefined
+  /** Client-asserted name/mtime from create (#176). */
+  let linkedClientAsserted: { name?: string; mtime?: string } = {}
   const skipTransferAudit =
     transferPlan.mode === 'skip' || transferPlan.mode === 'user_cancel'
 
@@ -374,6 +382,14 @@ export async function proxyToOxen(
       if (transferPlan.mode === 'link_outcome') {
         linkedIntentId = transferPlan.intentId
         linkedSha256Claim = transferPlan.sha256Claim
+        linkedClientAsserted = {
+          ...(transferPlan.clientAssertedName
+            ? { name: transferPlan.clientAssertedName }
+            : {}),
+          ...(transferPlan.clientAssertedMtime
+            ? { mtime: transferPlan.clientAssertedMtime }
+            : {}),
+        }
       } else {
         const baseFields = auditFields(0)
         intent = await appendIntent({
@@ -1360,6 +1376,8 @@ export async function proxyToOxen(
     if (deferSuccessOutcome && openIntentKey && intent) {
       await rememberUploadIntent(openIntentKey, intent.id, undefined, {
         sha256Claim: createSha256Claim,
+        clientAssertedName: createClientAsserted.name,
+        clientAssertedMtime: createClientAsserted.mtime,
       })
     } else if (quotaReserved) {
       await settleUploadQuota('release')
@@ -1400,6 +1418,7 @@ export async function proxyToOxen(
         return noChangeResponse()
       }
       let sha256Detail: Record<string, unknown> = {}
+      let transferManifest: TransferManifest | undefined
       let outcomeStatus = upstream.status
       if (upstream.ok && linkedSha256Claim && ns && repo && uploadIdForVerify) {
         if (preVerifiedSha256) {
@@ -1438,6 +1457,34 @@ export async function proxyToOxen(
           }
         }
       }
+      const verifiedDigest =
+        typeof sha256Detail.sha256 === 'string' ? sha256Detail.sha256 : undefined
+      if (
+        upstream.ok &&
+        outcomeStatus < 400 &&
+        verifiedDigest &&
+        transferPlan.mode === 'link_outcome'
+      ) {
+        const path =
+          linkedClientAsserted.name?.trim() ||
+          (typeof (signatureBody as { file_name?: unknown })?.file_name === 'string'
+            ? String((signatureBody as { file_name: string }).file_name).trim()
+            : '') ||
+          uploadIdForVerify ||
+          'upload'
+        transferManifest = buildChunkedUploadManifest({
+          path,
+          sha256: verifiedDigest,
+          clientAsserted: linkedClientAsserted,
+        })
+      } else if (
+        upstream.ok &&
+        outcomeStatus < 400 &&
+        classified.action === 'import.zip' &&
+        zipTransferManifest
+      ) {
+        transferManifest = zipTransferManifest
+      }
       const outcomeFields = auditFields(outcomeStatus, versions)
       auditEvent = await writeOutcome({
         ...outcomeFields,
@@ -1445,6 +1492,9 @@ export async function proxyToOxen(
         detail: {
           ...outcomeFields.detail,
           ...sha256Detail,
+          ...(transferManifest
+            ? transferManifestOutcomeDetail(transferManifest)
+            : {}),
           ...(mergeAuthors
             ? selfMergeAuditDetail(user, mergeAuthors, { allow: true })
             : {}),
