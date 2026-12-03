@@ -540,7 +540,19 @@ export function TreePage() {
         ) : onValidatedBranch ? (
           <>
             The validated branch <code>{writeBranch}</code> cannot be written
-            directly. Open a request from another branch to add the first files.
+            directly. Create a working branch, add files there, then open a
+            merge request for an Approver to sign.{' '}
+            <Link
+              to={`/n/${encodeURIComponent(namespace)}/r/${encodeURIComponent(repo)}/branches`}
+            >
+              Branches
+            </Link>
+            {' · '}
+            <Link
+              to={`/n/${encodeURIComponent(namespace)}/r/${encodeURIComponent(repo)}/merge-requests`}
+            >
+              Merge requests
+            </Link>
           </>
         ) : (
           <>You need write access to upload files to this repository.</>
@@ -554,7 +566,23 @@ export function TreePage() {
         {canManageFiles
           ? 'Use Manage Files to upload or import.'
           : onValidatedBranch
-            ? 'This tip is validated — change files on another branch and open a merge request for an Approver to sign.'
+            ? (
+              <>
+                This tip is validated — change files on another branch and open
+                a merge request for an Approver to sign.{' '}
+                <Link
+                  to={`/n/${encodeURIComponent(namespace)}/r/${encodeURIComponent(repo)}/branches`}
+                >
+                  Branches
+                </Link>
+                {' · '}
+                <Link
+                  to={`/n/${encodeURIComponent(namespace)}/r/${encodeURIComponent(repo)}/merge-requests`}
+                >
+                  Merge requests
+                </Link>
+              </>
+              )
             : 'You need write access to change files here.'}
       </p>
     </div>

@@ -235,7 +235,9 @@ test.describe('files advanced (F-05–F-15)', () => {
     page,
     seededRepo,
   }) => {
-    await page.goto(repoPath(seededRepo, '/import'))
+    // Import form needs a non-validated tip (#173).
+    await createBranch(seededRepo.namespace, seededRepo.repo, 'import-wip', 'main')
+    await page.goto(repoPath(seededRepo, '/import?branch=import-wip'))
     await page.getByRole('tab', { name: 'Import' }).click()
     await expect(page.getByRole('heading', { name: 'Import from URL' })).toHaveCount(0)
     await expect(page.getByLabel('Download URL')).toHaveCount(0)
@@ -250,28 +252,42 @@ test.describe('files advanced (F-05–F-15)', () => {
     seededRepo,
   }) => {
     await page.goto(repoPath(seededRepo, '/import?branch=main'))
-    const head = page.locator('.page-head .btn-row')
-    await expect(head.getByRole('link', { name: /^Upload$/i })).toHaveCount(0)
     await expect(
       page.locator('a[href*="manage=upload"]'),
     ).toHaveCount(0)
   })
 
-  test('F-10c: zip unpack onto validated main is refused (#172)', async ({
+  test('F-173a: Import steers off validated main (#173)', async ({
     page,
     seededRepo,
   }) => {
+    await createBranch(seededRepo.namespace, seededRepo.repo, 'steer-wip', 'main')
     await page.goto(repoPath(seededRepo, '/import?branch=main'))
     await page.getByRole('tab', { name: 'Import' }).click()
-    const section = page.locator('section', { hasText: 'Upload zip archive' })
-    await section.locator('input[name="file"]').setInputFiles(
-      path.join(fixtures, 'sample.zip'),
+    const pick = page.getByTestId('import-branch-pick').locator('select')
+    await expect(pick).toBeVisible({ timeout: 20_000 })
+    await expect(pick).toHaveValue('steer-wip')
+    const values = await pick.locator('option').evaluateAll((opts) =>
+      opts.map((o) => (o as HTMLOptionElement).value),
     )
-    await section.getByRole('button', { name: 'Unpack' }).click()
-    await expect(page.locator('main .flash-error, main .error').first()).toContainText(
-      /Validated branch|write-protected|merge request/i,
-      { timeout: 30_000 },
-    )
+    expect(values).not.toContain('main')
+    expect(values).toContain('steer-wip')
+  })
+
+  test('F-173b: Tree hides Manage Files write on validated tip (#173)', async ({
+    page,
+    seededRepo,
+  }) => {
+    await page.goto(repoPath(seededRepo, '/tree/main'))
+    const manage = page.locator('details').filter({ hasText: 'Manage Files' })
+    // Export-only chrome may remain; tip-changing Upload must not.
+    if ((await manage.count()) > 0) {
+      await manage.locator('summary').click()
+      await expect(manage.getByRole('button', { name: /^Upload$/i })).toHaveCount(0)
+      await expect(manage.getByRole('button', { name: /^Import$/i })).toHaveCount(0)
+    } else {
+      await expect(page.getByText(/validated/i).first()).toBeVisible()
+    }
   })
 
   test('F-10: upload & unpack zip archive', async ({ page, seededRepo }) => {

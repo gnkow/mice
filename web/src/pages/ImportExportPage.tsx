@@ -1,10 +1,11 @@
 import { ArchiveRestore as ActionArchiveRestore, Download as ActionDownload, Import as ActionImport, Pencil as ActionPencil, Upload as ActionUpload } from 'lucide-react'
-import { useEffect, useState, type FormEvent } from 'react'
-import { useParams, useSearchParams } from 'react-router-dom'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { Breadcrumbs, repoCrumbs } from '../components/Breadcrumbs'
 import { RepoDirPicker } from '../components/RepoDirPicker'
 import { useAsync } from '../hooks/useAsync'
 import { fetchRepoPermissions } from '../lib/authzApi'
+import { resolveImportDestination } from '../lib/importDestination'
 import {
   downloadVersionsTarball,
   exportZip,
@@ -18,12 +19,18 @@ import {
 } from '../lib/oxen/api'
 import { joinPath } from '../lib/oxen/paths'
 import { OxenApiError } from '../lib/oxen/types'
+import { fetchValidatedBranches } from '../lib/validatedBranches'
 
 export function ImportExportPage() {
   const { namespace = '', repo = '' } = useParams()
   const [params] = useSearchParams()
+  const base = `/n/${encodeURIComponent(namespace)}/r/${encodeURIComponent(repo)}`
   const branches = useAsync(
     (signal) => listBranches(namespace, repo, signal),
+    [namespace, repo],
+  )
+  const validated = useAsync(
+    (signal) => fetchValidatedBranches(namespace, repo, signal),
     [namespace, repo],
   )
   const repoPerms = useAsync(
@@ -42,7 +49,9 @@ export function ImportExportPage() {
     if (tab === 'export' && !canExport && canWrite) setTab('import')
     if (tab === 'import' && !canWrite && canExport) setTab('export')
   }, [repoPerms.kind, canExport, canWrite, tab])
-  const [branch, setBranch] = useState(params.get('branch') || 'main')
+
+  const [exportBranch, setExportBranch] = useState(params.get('branch') || 'main')
+  const [importBranch, setImportBranch] = useState(params.get('branch') || '')
   const [exportPath, setExportPath] = useState(params.get('path') || '')
   const [zipDir, setZipDir] = useState('')
   const [hashList, setHashList] = useState('')
@@ -56,6 +65,31 @@ export function ImportExportPage() {
     bytesTotal: number | null
     status: string
   } | null>(null)
+
+  const allBranchNames =
+    branches.kind === 'ok' ? branches.data.branches.map((b) => b.name) : []
+  const validatedNames =
+    validated.kind === 'ok' ? validated.data.validatedBranches : []
+
+  const importDestination = useMemo(
+    () =>
+      resolveImportDestination({
+        requested: importBranch || params.get('branch'),
+        allBranches: allBranchNames,
+        validatedBranches: validatedNames,
+      }),
+    [importBranch, params, allBranchNames, validatedNames],
+  )
+
+  // Snap import branch onto a writable tip once branch lists load (#173).
+  useEffect(() => {
+    if (branches.kind !== 'ok' || validated.kind !== 'ok') return
+    if (importDestination.kind === 'writable') {
+      if (importBranch !== importDestination.branch) {
+        setImportBranch(importDestination.branch)
+      }
+    }
+  }, [branches.kind, validated.kind, importDestination, importBranch])
 
   async function run(action: () => Promise<void>) {
     setBusy(true)
@@ -90,7 +124,7 @@ export function ImportExportPage() {
       const { pin, fromBranch, manifest } = await exportZip(
         namespace,
         repo,
-        branch,
+        exportBranch,
         exportPath.trim(),
         {
           filename: `${shortHint}.zip`,
@@ -113,6 +147,13 @@ export function ImportExportPage() {
 
   function onZipUpload(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
+    if (importDestination.kind !== 'writable' || !importDestination.branch) {
+      setError(
+        'Imports cannot land on a validated branch. Create a working branch first, then open a merge request.',
+      )
+      return
+    }
+    const landBranch = importDestination.branch
     const form = e.currentTarget
     const input = form.elements.namedItem('file') as HTMLInputElement
     const file = input.files?.[0]
@@ -127,24 +168,26 @@ export function ImportExportPage() {
         const dest = joinPath(destRoot, file.name)
         const message = commitMsg(`Add ${file.name}`)
         if (file.size >= UPLOAD_LARGE_THRESHOLD) {
-          await uploadLargeFileToBranch(namespace, repo, branch, file, {
+          await uploadLargeFileToBranch(namespace, repo, landBranch, file, {
             dstDir: destRoot,
             message,
           })
         } else {
-          await uploadFile(namespace, repo, branch, dest, file, message)
+          await uploadFile(namespace, repo, landBranch, dest, file, message)
         }
-        setInfo(`Uploaded ${file.name} → ${dest || file.name}`)
+        setInfo(`Uploaded ${file.name} → ${dest || file.name} on ${landBranch}`)
       } else {
         const res = await uploadZipArchive(
           namespace,
           repo,
-          branch,
+          landBranch,
           destRoot,
           file,
           commitMsg(`Unpack ${file.name}`),
         )
-        setInfo(`Zip unpacked → commit ${res.commit.id.slice(0, 8)}`)
+        setInfo(
+          `Zip unpacked on ${landBranch} → commit ${res.commit.id.slice(0, 8)}`,
+        )
       }
       form.reset()
     })
@@ -185,6 +228,9 @@ export function ImportExportPage() {
     </p>
   )
 
+  const importBlocked = importDestination.kind === 'only_validated'
+  const listsReady = branches.kind === 'ok' && validated.kind === 'ok'
+
   return (
     <main className="page">
       <div className="page-head">
@@ -195,24 +241,8 @@ export function ImportExportPage() {
           <h1>Import / Export</h1>
           <p className="lede">
             Export a zip or import a zip archive. Everyday single-file upload
-            stays on Files.
+            stays on Files. Imports land on a non-validated branch.
           </p>
-        </div>
-        <div className="btn-row">
-          <label className="branch-pick">
-            Branch
-            <select value={branch} onChange={(e) => setBranch(e.target.value)}>
-              {branches.kind === 'ok' ? (
-                branches.data.branches.map((b) => (
-                  <option key={b.name} value={b.name}>
-                    {b.name}
-                  </option>
-                ))
-              ) : (
-                <option value={branch}>{branch}</option>
-              )}
-            </select>
-          </label>
         </div>
       </div>
 
@@ -252,10 +282,27 @@ export function ImportExportPage() {
           <section className="panel">
             <h2 className="section-label">Export zip</h2>
             <form className="form" onSubmit={onExport}>
+              <label className="branch-pick" data-testid="export-branch-pick">
+                Branch
+                <select
+                  value={exportBranch}
+                  onChange={(e) => setExportBranch(e.target.value)}
+                >
+                  {branches.kind === 'ok' ? (
+                    branches.data.branches.map((b) => (
+                      <option key={b.name} value={b.name}>
+                        {b.name}
+                      </option>
+                    ))
+                  ) : (
+                    <option value={exportBranch}>{exportBranch}</option>
+                  )}
+                </select>
+              </label>
               <RepoDirPicker
                 namespace={namespace}
                 repo={repo}
-                branch={branch}
+                branch={exportBranch}
                 value={exportPath}
                 onChange={setExportPath}
                 placeholder="data"
@@ -324,57 +371,112 @@ export function ImportExportPage() {
 
       {tab === 'import' && canWrite && (
         <>
-          <section className="panel">
-            <h2 className="section-label">Upload zip archive</h2>
-            <p className="muted small">
-              Upload keeps the zip as a file; Unpack expands it onto the branch.
-            </p>
-            <form className="form" onSubmit={onZipUpload}>
-              <label>
-                Zip file
-                <input
-                  name="file"
-                  type="file"
-                  accept=".zip,application/zip"
-                  required
-                />
-              </label>
-              <RepoDirPicker
-                namespace={namespace}
-                repo={repo}
-                branch={branch}
-                value={zipDir}
-                onChange={setZipDir}
-                label="Destination directory"
-                placeholder="data"
-                mode="import"
-                disabled={busy}
-              />
-              {messageField}
+          {listsReady && importBlocked ? (
+            <section
+              className="panel"
+              data-testid="import-only-validated-steer"
+            >
+              <h2 className="section-label">No writable branch</h2>
+              <p className="muted">
+                Every tip in this repository is validated, so imports cannot
+                land here. Create a working branch, upload onto it, then open a
+                merge request for an Approver to sign into a validated tip.
+              </p>
               <div className="btn-row">
-                <button
-                  className="btn ghost"
-                  type="submit"
-                  name="mode"
-                  value="upload"
-                  disabled={busy}
-                >
-                  <ActionUpload size={14} aria-hidden="true" className="button-label-icon" />
-                  {busy ? 'Working…' : 'Upload'}
-                </button>
-                <button
-                  className="btn"
-                  type="submit"
-                  name="mode"
-                  value="unpack"
-                  disabled={busy}
-                >
-                  <ActionArchiveRestore size={14} aria-hidden="true" className="button-label-icon" />
-                  {busy ? 'Working…' : 'Unpack'}
-                </button>
+                <Link className="btn" to={`${base}/branches`}>
+                  Branches
+                </Link>
+                <Link className="btn ghost" to={`${base}/merge-requests`}>
+                  Merge requests
+                </Link>
               </div>
-            </form>
-          </section>
+            </section>
+          ) : (
+            <section className="panel">
+              <h2 className="section-label">Upload zip archive</h2>
+              <p className="muted small">
+                Upload keeps the zip as a file; Unpack expands it onto a
+                non-validated branch. Reach validated tips through a signed
+                merge request.
+              </p>
+              <form className="form" onSubmit={onZipUpload}>
+                <label
+                  className="branch-pick"
+                  data-testid="import-branch-pick"
+                >
+                  Branch
+                  <select
+                    value={
+                      importDestination.kind === 'writable'
+                        ? importDestination.branch
+                        : importBranch
+                    }
+                    onChange={(e) => setImportBranch(e.target.value)}
+                    disabled={!listsReady || busy}
+                    required
+                  >
+                    {importDestination.kind === 'writable' ? (
+                      importDestination.writableBranches.map((name) => (
+                        <option key={name} value={name}>
+                          {name}
+                        </option>
+                      ))
+                    ) : (
+                      <option value="">Loading branches…</option>
+                    )}
+                  </select>
+                </label>
+                <label>
+                  Zip file
+                  <input
+                    name="file"
+                    type="file"
+                    accept=".zip,application/zip"
+                    required
+                    disabled={importBlocked || busy}
+                  />
+                </label>
+                <RepoDirPicker
+                  namespace={namespace}
+                  repo={repo}
+                  branch={
+                    importDestination.kind === 'writable'
+                      ? importDestination.branch
+                      : exportBranch
+                  }
+                  value={zipDir}
+                  onChange={setZipDir}
+                  label="Destination directory"
+                  placeholder="data"
+                  mode="import"
+                  disabled={busy || importBlocked || !listsReady}
+                />
+                {messageField}
+                <div className="btn-row">
+                  <button
+                    className="btn ghost"
+                    type="submit"
+                    name="mode"
+                    value="upload"
+                    disabled={busy || importBlocked || !listsReady}
+                  >
+                    <ActionUpload size={14} aria-hidden="true" className="button-label-icon" />
+                    {busy ? 'Working…' : 'Upload'}
+                  </button>
+                  <button
+                    className="btn"
+                    type="submit"
+                    name="mode"
+                    value="unpack"
+                    disabled={busy || importBlocked || !listsReady}
+                  >
+                    <ActionArchiveRestore size={14} aria-hidden="true" className="button-label-icon" />
+                    {busy ? 'Working…' : 'Unpack'}
+                  </button>
+                </div>
+              </form>
+            </section>
+          )}
         </>
       )}
 
