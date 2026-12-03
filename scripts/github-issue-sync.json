@@ -56,6 +56,10 @@
     {
       "number": 172,
       "comment": "Deep-manual ship (#172). Completes/land refuse validated tips for every write seat: workspace.merge + import.zip HTTP matrix (7d5600e); unit path resolution. Phase 2 UI noop (Tree hides Manage Files on validated). Phase 3: Import/Export exercises refuse; removed dead Tree Upload shortcut. E2E F-09b/F-10c."
+    },
+    {
+      "number": 165,
+      "comment": "Spike closed (#165). Oxen 0.67.2 upload-session API accepts out-of-order/parallel parts within part_window (live probe: OOO 3→1→2 and Promise.all 3 parts OK; part_size=10MiB, part_window=102). Legacy create/chunks/complete also accepted OOO but is deprecated. **Go for #188** on versions/uploads + parts; resume must track part sets, not a single nextOffset. Notes: docs/research/165-oxen-parallel-chunks.md"
     }
   ],
   "leave_open": [
