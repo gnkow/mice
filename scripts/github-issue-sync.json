@@ -68,6 +68,10 @@
     {
       "number": 174,
       "comment": "Deep-manual ship (#174). BFF scans zip import CD (+ inflate check) before oxen; refuses size/ratio/count/depth with audited 422. Caps in instance Upload limits Settings (Zip unpack tab); TRANSFER_ZIP_* seeds once. Migration 0026. Tests zipUnpackLimits.* + transferLimits. Commit 459f4fc."
+    },
+    {
+      "number": 175,
+      "comment": "Deep-manual ship (#175). Zip import refuses symlink / absolute / parent-relative / case-collision entries before oxen; audited 422 with entry + entry_class (reason zip_special_entry). Tests zipSpecialEntries.*. Commit adbdf72."
     }
   ],
   "leave_open": [
