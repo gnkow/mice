@@ -76,6 +76,10 @@
     {
       "number": 176,
       "comment": "Deep-manual ship (#176). Transfer Outcomes carry mice.transfer_manifest.v1 with per-file SHA-256 and client_asserted name/mtime (chunked + zip). Client sends client_mtime at create; Audit HashEvidence shows manifest. Tests transferManifest.* + uploadSha256.http. Commit 2c72bc0."
+    },
+    {
+      "number": 177,
+      "comment": "Deep-manual ship (#177). One transfer lineage op per completed import/upload with transfer_manifest_digest reference; lineage + Outcome query-index projection share one Postgres txn (fail-closed together). Tests transferLineage.* + HTTP zip. Commit f40ddbe."
     }
   ],
   "leave_open": [
