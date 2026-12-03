@@ -44,6 +44,14 @@
     {
       "number": 118,
       "comment": "API done: per-commit QC Marked/Passed/Failed store + GET."
+    },
+    {
+      "number": 116,
+      "comment": "Close — validated branches (#116). Registry, tip-write refuse matrix, Owner mark + step-up, empty-default seed, and UI mark/unmark hold (119482c, c35f7d4). Unmark shipped on #119. Remaining data-transfer complete/merge refuse coverage is #172."
+    },
+    {
+      "number": 189,
+      "comment": "Deep-manual ship (#189). POST …/versions/{id}/cancel → transfer.upload_canceled Outcome + chunk cleanup + quota release (distinct from TTL abandon #171). Manage Files Cancel calls BFF; Stop settles before Resume. Commit 83827e5."
     }
   ],
   "leave_open": [
@@ -62,14 +70,6 @@
     {
       "number": 124,
       "note": "Approver seat entity versions — remaining API follow-on"
-    },
-    {
-      "number": 116,
-      "note": "Validated branches (repositories) — not yet implemented beyond default-branch name check"
-    },
-    {
-      "number": 119,
-      "note": "Signed unmark validated branch — blocked on #116"
     }
   ]
 }
