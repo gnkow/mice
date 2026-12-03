@@ -80,6 +80,18 @@
     {
       "number": 177,
       "comment": "Deep-manual ship (#177). One transfer lineage op per completed import/upload with transfer_manifest_digest reference; lineage + Outcome query-index projection share one Postgres txn (fail-closed together). Tests transferLineage.* + HTTP zip. Commit f40ddbe."
+    },
+    {
+      "number": 186,
+      "comment": "Deep-manual ship (#186). commit.publish derives cli_push mice.transfer_manifest.v1 from the commit tree (injectable lister); Outcome + transfer lineage. Tests commitTransferManifest.* + cliPushTransfer.http. Commit 0f14e84."
+    },
+    {
+      "number": 187,
+      "comment": "Deep-manual ship (#187). BFF POST …/clone/complete (Read) derives cli_clone transfer_manifest + Outcome/lineage; mice clone calls it after oxen. Tests cliCloneTransfer.http. Commit 0f14e84."
+    },
+    {
+      "number": 7,
+      "comment": "PLAT-DATA complete: all implementation children closed through #187 (CLI push/clone commit-level manifests). Spec remains in .specs/06-data-transfer.md."
     }
   ],
   "leave_open": [
