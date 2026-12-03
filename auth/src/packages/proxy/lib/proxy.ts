@@ -89,9 +89,16 @@ import {
   rejectUrlImportDisabled,
   concurrentUploadsExceededBody,
   filesystemQuotaExceededBody,
+  hashNotInRepositoryBody,
   storageQuotaExceededBody,
   uploadTooLargeBody,
 } from './proxyReject.js'
+import {
+  assertHashesReachableInRepo,
+  assertVersionQueryHashesReachable,
+  contentHashFromVersionsDownloadPath,
+  probeOxenVersionHashReachable,
+} from './versionHashReachability.js'
 import { resolveMutationControls } from './proxyMutationControls.js'
 import { getUpstreamFetch, loadMergeAuthors, setUpstreamFetch } from './proxyUpstream.js'
 import { readOxenVersionBlob } from './oxenVersionBlob.js'
@@ -602,6 +609,63 @@ export async function proxyToOxen(
     typeof classified.detail?.upload_id === 'string'
       ? classified.detail.upload_id
       : undefined
+
+  // #185 / Q22: content-hash download only when each hash is reachable from this repo.
+  // Covers QUERY /versions (batch) and GET/HEAD /versions/{hash} (single).
+  if (physicalRepo) {
+    let reachability:
+      | Awaited<ReturnType<typeof assertVersionQueryHashesReachable>>
+      | undefined
+    if (
+      classified.action === 'versions.query' &&
+      (upstreamBody instanceof ArrayBuffer || upstreamBody instanceof Uint8Array)
+    ) {
+      reachability = await assertVersionQueryHashesReachable({
+        namespace: physicalRepo.namespaceId,
+        repo: physicalRepo.repositoryId,
+        gzipBody: upstreamBody,
+      })
+    } else if (
+      (method === 'GET' || method === 'HEAD') &&
+      classified.action === 'repo.read'
+    ) {
+      const hash = contentHashFromVersionsDownloadPath(pathname)
+      if (hash) {
+        reachability = await assertHashesReachableInRepo({
+          namespace: physicalRepo.namespaceId,
+          repo: physicalRepo.repositoryId,
+          hashes: [hash],
+          probe: probeOxenVersionHashReachable,
+        })
+      }
+    }
+    if (reachability && !reachability.ok) {
+      if (reachability.code === 'hash_not_in_repository') {
+        const fields = auditFields(403)
+        await writeOutcome({
+          ...fields,
+          change: EMPTY_AUDIT_CHANGE,
+          detail: {
+            ...fields.detail,
+            reason: 'hash_not_in_repository',
+            hash: reachability.hash,
+          },
+        })
+        return new Response(hashNotInRepositoryBody({ hash: reachability.hash }), {
+          status: 403,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      return new Response(
+        JSON.stringify({
+          status: 'error',
+          status_message: 'bad_request',
+          error: { detail: reachability.error, code: 'hash_list_invalid' },
+        }),
+        { status: 400, headers: { 'content-type': 'application/json' } },
+      )
+    }
+  }
 
   // #184 / Q13: live free-space backstop on oxen volume (no boot-time reserved size).
   if (

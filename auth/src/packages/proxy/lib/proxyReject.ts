@@ -107,6 +107,19 @@ export function filesystemQuotaExceededBody(input: {
   })
 }
 
+/** Content hash is not reachable from the repository in the URL (#185 / Q22). */
+export function hashNotInRepositoryBody(input: { hash: string }): string {
+  return JSON.stringify({
+    status: 'error',
+    status_message: 'forbidden',
+    error: {
+      detail: 'Content hash is not reachable from this repository',
+      code: 'hash_not_in_repository',
+      hash: input.hash,
+    },
+  })
+}
+
 /** Declared create size over NS/REPO max upload bytes (#183). */
 export function uploadTooLargeBody(input: {
   limitBytes: number
