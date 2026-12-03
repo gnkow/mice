@@ -15,6 +15,7 @@ services:
       # Instance admins only. `mice_user` / `partner` are seeded as `user`, not admin.
       AUTHZ_BOOTSTRAP_ADMINS: ${AUTHZ_BOOTSTRAP_ADMINS:-mice_admin@mice.com}
       # Optional abandon-TTL manual test (#171): UPLOAD_ABANDON_TTL_MS / UPLOAD_ABANDON_POLL_MS
+      # Optional upload-limit install seed (#183): NS_/REPO_ STORAGE_QUOTA_BYTES, MAX_UPLOAD_BYTES, MAX_CONCURRENT_UPLOADS
 
   web:
     dns:

@@ -81,7 +81,7 @@ describe('chunked upload Intent/Outcome HTTP (#167)', () => {
     const createRes = await app.request(CREATE, {
       method: 'POST',
       headers: { ...headers, 'content-type': 'application/json' },
-      body: JSON.stringify({}),
+      body: JSON.stringify({ size: 3 }),
     })
     assert.equal(createRes.status, 200, await createRes.text())
 

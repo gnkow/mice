@@ -11,10 +11,14 @@ import {
   appendAudit,
   appendIntent,
   appendOutcome,
+  commitUploadQuota,
   hashMismatchOutcomeDetail,
   parseClientSha256Claim,
+  parseDeclaredUploadSize,
   planTransferAudit,
+  releaseUploadQuota,
   rememberUploadIntent,
+  reserveUploadQuota,
   uploadBlobReader,
   verifyUploadSha256AtComplete,
 } from '../../audit/index.js'
@@ -82,6 +86,9 @@ import {
   rejectUnclassifiedWrite,
   rejectUnsupportedOperation,
   rejectUrlImportDisabled,
+  concurrentUploadsExceededBody,
+  storageQuotaExceededBody,
+  uploadTooLargeBody,
 } from './proxyReject.js'
 import { resolveMutationControls } from './proxyMutationControls.js'
 import { getUpstreamFetch, loadMergeAuthors, setUpstreamFetch } from './proxyUpstream.js'
@@ -288,6 +295,7 @@ export async function proxyToOxen(
     : { mode: 'normal' as const }
 
   let createSha256Claim: string | undefined
+  let createDeclaredBytes: number | undefined
   if (mutating && transferPlan.mode === 'open_intent') {
     const parsedClaim = parseClientSha256Claim(signatureBody)
     if (!parsedClaim.ok) {
@@ -301,6 +309,18 @@ export async function proxyToOxen(
       )
     }
     if (parsedClaim.claim) createSha256Claim = parsedClaim.claim
+    const parsedSize = parseDeclaredUploadSize(signatureBody)
+    if (!parsedSize.ok) {
+      return new Response(
+        JSON.stringify({
+          status: 'error',
+          status_message: 'bad_request',
+          error: { detail: parsedSize.error, code: 'upload_size_invalid' },
+        }),
+        { status: 400, headers: { 'content-type': 'application/json' } },
+      )
+    }
+    createDeclaredBytes = parsedSize.bytes
   }
 
   // Fail closed: nothing reaches oxen unless the intent is on the chain
@@ -574,6 +594,135 @@ export async function proxyToOxen(
   let exportManifest: ExportManifest | undefined
   /** Byte estimate from oxen dir listing when Content-Length is absent (#180). */
   let exportBytesEstimate = 0
+  /** Create reserved against namespace stored-bytes quota (#183). */
+  let quotaReserved = false
+  const quotaUploadId =
+    typeof classified.detail?.upload_id === 'string'
+      ? classified.detail.upload_id
+      : undefined
+
+  // #183 / Q13: reserve stored-bytes quota after physical map (FOR UPDATE admits).
+  if (
+    mutating &&
+    transferPlan.mode === 'open_intent' &&
+    createDeclaredBytes !== undefined &&
+    physicalRepo &&
+    quotaUploadId
+  ) {
+    const reserved = await reserveUploadQuota({
+      namespaceId: physicalRepo.namespaceId,
+      repositoryId: physicalRepo.repositoryId,
+      uploadId: quotaUploadId,
+      reservedBytes: createDeclaredBytes,
+      intentId: intent?.id,
+    })
+    if (!reserved.ok) {
+      openIntentKey = undefined
+      if (reserved.code === 'upload_too_large') {
+        const fields = auditFields(413)
+        await writeOutcome({
+          ...fields,
+          change: EMPTY_AUDIT_CHANGE,
+          detail: {
+            ...fields.detail,
+            reason: 'upload_too_large',
+            scope: reserved.scope,
+            limit_bytes: reserved.limitBytes,
+            requested_bytes: reserved.requestedBytes,
+          },
+        })
+        return new Response(
+          uploadTooLargeBody({
+            limitBytes: reserved.limitBytes,
+            requestedBytes: reserved.requestedBytes,
+            scope: reserved.scope,
+          }),
+          { status: 413, headers: { 'content-type': 'application/json' } },
+        )
+      }
+      if (reserved.code === 'concurrent_uploads_exceeded') {
+        const fields = auditFields(429)
+        await writeOutcome({
+          ...fields,
+          change: EMPTY_AUDIT_CHANGE,
+          detail: {
+            ...fields.detail,
+            reason: 'concurrent_uploads_exceeded',
+            scope: reserved.scope,
+            limit: reserved.limit,
+            current: reserved.current,
+          },
+        })
+        return new Response(
+          concurrentUploadsExceededBody({
+            limit: reserved.limit,
+            current: reserved.current,
+            scope: reserved.scope,
+          }),
+          { status: 429, headers: { 'content-type': 'application/json' } },
+        )
+      }
+      if (reserved.code === 'storage_quota_exceeded') {
+        const fields = auditFields(507)
+        await writeOutcome({
+          ...fields,
+          change: EMPTY_AUDIT_CHANGE,
+          detail: {
+            ...fields.detail,
+            reason: 'storage_quota_exceeded',
+            scope: reserved.scope,
+            limit_bytes: reserved.limitBytes,
+            used_bytes: reserved.usedBytes,
+            requested_bytes: reserved.requestedBytes,
+          },
+        })
+        return new Response(
+          storageQuotaExceededBody({
+            limitBytes: reserved.limitBytes,
+            usedBytes: reserved.usedBytes,
+            requestedBytes: reserved.requestedBytes,
+            scope: reserved.scope,
+          }),
+          { status: 507, headers: { 'content-type': 'application/json' } },
+        )
+      }
+      const fields = auditFields(503)
+      await writeOutcome({
+        ...fields,
+        change: EMPTY_AUDIT_CHANGE,
+        detail: { ...fields.detail, reason: 'quota_namespace_missing' },
+      })
+      return new Response(
+        JSON.stringify({
+          status: 'error',
+          status_message: 'unavailable',
+          error: { detail: 'Cannot reserve upload quota', code: 'quota_unavailable' },
+        }),
+        { status: 503, headers: { 'content-type': 'application/json' } },
+      )
+    }
+    quotaReserved = true
+  }
+
+  /** Commit or release a reservation when the transfer ends (#183). */
+  async function settleUploadQuota(kind: 'commit' | 'release'): Promise<void> {
+    if (!physicalRepo || !quotaUploadId) return
+    try {
+      if (kind === 'commit') {
+        await commitUploadQuota({
+          repositoryId: physicalRepo.repositoryId,
+          uploadId: quotaUploadId,
+        })
+      } else {
+        await releaseUploadQuota({
+          repositoryId: physicalRepo.repositoryId,
+          uploadId: quotaUploadId,
+        })
+      }
+    } catch {
+      /* best-effort; expiry sweep is the safety net */
+    }
+  }
 
   // Prepared export (#181/#182): prepare → disk → ranged download (no in-memory buffer).
   if (classified.action === 'export' && ns && repo) {
@@ -921,6 +1070,7 @@ export async function proxyToOxen(
         claim: early.claim,
         digest: early.digest,
       })
+      await settleUploadQuota('release')
       return new Response(
         JSON.stringify({
           status: 'error',
@@ -968,17 +1118,20 @@ export async function proxyToOxen(
     }
   } catch (err) {
     if (err instanceof BodyTooLargeError) {
-      await writeOutcome( auditFields(413))
+      await writeOutcome(auditFields(413))
+      if (quotaReserved || transferPlan.mode === 'link_outcome') await settleUploadQuota('release')
       return rejectBodyTooLarge(user, via, method, pathname, err.maxBytes, {
         namespace: classified.namespace,
         repo: classified.repo,
       })
     }
-    await writeOutcome( auditFields(502))
+    await writeOutcome(auditFields(502))
+    if (quotaReserved || transferPlan.mode === 'link_outcome') await settleUploadQuota('release')
     throw err
   }
   if (!upstream) {
-    await writeOutcome( auditFields(503))
+    await writeOutcome(auditFields(503))
+    if (quotaReserved || transferPlan.mode === 'link_outcome') await settleUploadQuota('release')
     return changeUnavailableResponse()
   }
 
@@ -1012,6 +1165,9 @@ export async function proxyToOxen(
       await rememberUploadIntent(openIntentKey, intent.id, undefined, {
         sha256Claim: createSha256Claim,
       })
+    } else if (quotaReserved) {
+      await settleUploadQuota('release')
+      quotaReserved = false
     }
     let auditEvent: AuditEvent | null | undefined
     if (!deferSuccessOutcome) {
@@ -1099,6 +1255,7 @@ export async function proxyToOxen(
         },
       })
       if (outcomeStatus === 422) {
+        await settleUploadQuota('release')
         return new Response(
           JSON.stringify({
             status: 'error',
@@ -1118,6 +1275,7 @@ export async function proxyToOxen(
         )
       }
       if (outcomeStatus === 503 && sha256Detail.sha256_error === 'unread') {
+        await settleUploadQuota('release')
         return new Response(
           JSON.stringify({
             status: 'error',
@@ -1129,6 +1287,10 @@ export async function proxyToOxen(
           }),
           { status: 503, headers: { 'content-type': 'application/json' } },
         )
+      }
+      if (transferPlan.mode === 'link_outcome') {
+        if (upstream.ok && outcomeStatus < 400) await settleUploadQuota('commit')
+        else await settleUploadQuota('release')
       }
     }
     await lineage.after(upstream, buffered, auditEvent?.id)

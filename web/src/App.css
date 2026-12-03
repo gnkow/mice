@@ -10721,6 +10721,39 @@ a.jobs-list-item:hover {
 
 .announcements-form + .ns-settings-subhead { margin-top: 1.75rem; }
 
+.transfer-limits-tabs {
+  margin: 0.35rem 0 1rem;
+}
+
+.transfer-limits-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 1.15rem;
+  max-width: 22rem;
+}
+
+.transfer-limits-field {
+  max-width: none;
+}
+
+.transfer-limits-field > .muted.small {
+  margin: 0;
+}
+
+.transfer-limits-value-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 5.25rem;
+  gap: 0.45rem;
+  align-items: stretch;
+}
+
+.transfer-limits-value-row input,
+.transfer-limits-value-row select {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+}
+
 .ns-check-fieldset + .ns-member-form-actions { margin-top: 1rem; }
 
 .branches-subnav {

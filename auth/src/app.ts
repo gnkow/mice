@@ -9,6 +9,7 @@ import {
   registerAuditRoutes,
   registerAuditVisibilityRoutes,
   registerAuditHealthRoutes,
+  registerTransferLimitsRoutes,
 } from './packages/audit/routes.js'
 import { registerRbacGrantRoutes } from './packages/authz/routes.js'
 import { proxyToOxen } from './packages/proxy/index.js'
@@ -84,6 +85,7 @@ export function createApp(deps: AppDeps = {}): Hono {
   registerMeRoutes(app, { audit })
   registerAuditRoutes(app, { audit })
   registerAuditVisibilityRoutes(app, { audit })
+  registerTransferLimitsRoutes(app, { audit })
   registerAuditHealthRoutes(app, { audit })
   registerReleaseManifestRoutes(app, { audit })
   registerRegulatedConfigRoutes(app, { audit })

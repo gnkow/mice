@@ -69,6 +69,65 @@ export async function rejectUrlImportDisabled(
   )
 }
 
+/** Stored-bytes quota refused this upload create (#183). */
+export function storageQuotaExceededBody(input: {
+  limitBytes: number
+  usedBytes: number
+  requestedBytes: number
+  scope: 'namespace' | 'repository'
+}): string {
+  return JSON.stringify({
+    status: 'error',
+    status_message: 'insufficient_storage',
+    error: {
+      detail: `Upload would exceed ${input.scope} storage quota`,
+      code: 'storage_quota_exceeded',
+      scope: input.scope,
+      limit_bytes: input.limitBytes,
+      used_bytes: input.usedBytes,
+      requested_bytes: input.requestedBytes,
+    },
+  })
+}
+
+/** Declared create size over NS/REPO max upload bytes (#183). */
+export function uploadTooLargeBody(input: {
+  limitBytes: number
+  requestedBytes: number
+  scope: 'namespace' | 'repository'
+}): string {
+  return JSON.stringify({
+    status: 'error',
+    status_message: 'payload_too_large',
+    error: {
+      detail: `Upload exceeds ${input.scope} max upload size`,
+      code: 'upload_too_large',
+      scope: input.scope,
+      limit_bytes: input.limitBytes,
+      requested_bytes: input.requestedBytes,
+    },
+  })
+}
+
+/** Too many open reserved uploads (#183). */
+export function concurrentUploadsExceededBody(input: {
+  limit: number
+  current: number
+  scope: 'namespace' | 'repository'
+}): string {
+  return JSON.stringify({
+    status: 'error',
+    status_message: 'too_many_requests',
+    error: {
+      detail: `Too many concurrent uploads for this ${input.scope}`,
+      code: 'concurrent_uploads_exceeded',
+      scope: input.scope,
+      limit: input.limit,
+      current: input.current,
+    },
+  })
+}
+
 /** Transfer body exceeded the chunk / zip-import cap (#166). */
 export async function rejectBodyTooLarge(
   user: SessionUser,

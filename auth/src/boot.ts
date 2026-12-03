@@ -3,6 +3,7 @@ import { createApp } from './app.js'
 import { closeMainDatabase, openMainDatabase } from './db/database.js'
 import {
   DEFAULT_UPLOAD_ABANDON_TTL_MS,
+  abandonUploadQuotaForDisplay,
   appendAudit,
   appendOutcome,
   initAudit,
@@ -10,6 +11,7 @@ import {
   setAuditObserver,
   startAuditVerifySchedule,
   startUploadAbandonSchedule,
+  sweepExpiredUploadQuota,
   uploadIntentStore,
 } from './packages/audit/index.js'
 import {
@@ -142,9 +144,23 @@ export async function boot(): Promise<void> {
       ttlMs: Number(process.env.UPLOAD_ABANDON_TTL_MS ?? DEFAULT_UPLOAD_ABANDON_TTL_MS),
       appendOutcome,
       cleanupChunks: deleteOxenIncompleteVersion,
+      releaseQuota: async (ref) => {
+        await abandonUploadQuotaForDisplay(ref)
+      },
       systemActor: { sub: 'system', iss: 'mice', email: 'system@mice', name: 'Mice' },
     },
   })
+  // Lost in-memory Intents still leave PG reservations; expire them with abandon TTL.
+  {
+    const intervalMs = Number(process.env.UPLOAD_ABANDON_POLL_MS ?? 5 * 60 * 1000)
+    const tick = () =>
+      sweepExpiredUploadQuota(currentClock.now()).catch((err) =>
+        console.error('[mice-auth] upload quota expiry sweep failed', err),
+      )
+    const timer = setInterval(tick, intervalMs)
+    timer.unref()
+    void tick()
+  }
   startInstancePermissionExpirySchedule({
     audit: async (event) => {
       await appendAudit({

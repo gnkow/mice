@@ -1308,4 +1308,34 @@ export function resetAuditVisibilityDefaults() {
   })
 }
 
+export type TransferLimitsResponse = {
+  nsStorageQuotaBytes: number | null
+  repoStorageQuotaBytes: number | null
+  nsMaxConcurrentUploads: number
+  repoMaxConcurrentUploads: number
+  nsMaxUploadBytes: number | null
+  repoMaxUploadBytes: number | null
+  updatedAt: string
+  usingDefaults: boolean
+}
+
+export function fetchTransferLimits(signal?: AbortSignal) {
+  return authzFetch<TransferLimitsResponse>('/auth/admin/transfer-limits', { signal })
+}
+
+export function saveTransferLimits(
+  body: Omit<TransferLimitsResponse, 'updatedAt' | 'usingDefaults'>,
+) {
+  return authzFetch<TransferLimitsResponse>('/auth/admin/transfer-limits', {
+    method: 'PUT',
+    body: JSON.stringify(body),
+  })
+}
+
+export function resetTransferLimitsDefaults() {
+  return authzFetch<TransferLimitsResponse>('/auth/admin/transfer-limits/reset', {
+    method: 'POST',
+  })
+}
+
 export type { AuthUser }

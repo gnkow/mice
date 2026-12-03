@@ -169,6 +169,20 @@
       "when": 1796200000000,
       "tag": "0023_repository_transfers",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1796300000000,
+      "tag": "0024_upload_quota_reservations",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1796400000000,
+      "tag": "0025_upload_transfer_limits",
+      "breakpoints": true
     }
   ]
 }

@@ -108,6 +108,43 @@ export {
 } from './lib/uploadHashMismatch.js'
 export type { HashMismatchNotifyEvent } from './lib/uploadHashMismatch.js'
 export {
+  CONCURRENT_UPLOADS_EXCEEDED,
+  STORAGE_QUOTA_EXCEEDED,
+  UPLOAD_TOO_LARGE,
+  exceedsLimit,
+  parseDeclaredUploadSize,
+  tighterLimit,
+} from './lib/uploadQuota.js'
+export type { DeclaredUploadSize } from './lib/uploadQuota.js'
+export {
+  DEFAULT_MAX_CONCURRENT_UPLOADS,
+  getTransferLimits,
+  normalizeTransferLimitsBody,
+  parseConcurrentEnv,
+  parseOptionalByteEnv,
+  productDefaultTransferLimits,
+  resetTransferLimitsToDefaults,
+  seedTransferLimitsFromEnv,
+  setTransferLimits,
+  transferLimitsSnapshot,
+} from './lib/transferLimits.js'
+export type { TransferLimits, TransferLimitsPatch } from './lib/transferLimits.js'
+export {
+  abandonUploadQuota,
+  abandonUploadQuotaForDisplay,
+  commitUploadQuota,
+  namespaceQuotaUsedBytes,
+  releaseUploadQuota,
+  repositoryQuotaUsedBytes,
+  reserveUploadQuota,
+  sweepExpiredUploadQuota,
+} from './lib/uploadQuotaStore.js'
+export type {
+  ReserveUploadQuotaInput,
+  ReserveUploadQuotaResult,
+  UploadQuotaState,
+} from './lib/uploadQuotaStore.js'
+export {
   alertBulkExport,
   bulkExportNotification,
   decideExportAlerts,

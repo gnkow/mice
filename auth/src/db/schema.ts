@@ -1230,6 +1230,60 @@ export const commitAttributions = pgTable('commit_attributions', {
   createdAt: ts('created_at').notNull().defaultNow(),
 })
 
+/**
+ * Instance defaults for chunked-upload admission (#183).
+ * Runtime source of truth; env seeds this row once on first read.
+ * null size fields = unlimited; 0 = hard refuse; concurrent always set.
+ */
+export const uploadTransferLimits = pgTable('upload_transfer_limits', {
+  id: text('id').primaryKey(),
+  nsStorageQuotaBytes: bigint('ns_storage_quota_bytes', { mode: 'number' }),
+  repoStorageQuotaBytes: bigint('repo_storage_quota_bytes', { mode: 'number' }),
+  nsMaxConcurrentUploads: integer('ns_max_concurrent_uploads').notNull(),
+  repoMaxConcurrentUploads: integer('repo_max_concurrent_uploads').notNull(),
+  nsMaxUploadBytes: bigint('ns_max_upload_bytes', { mode: 'number' }),
+  repoMaxUploadBytes: bigint('repo_max_upload_bytes', { mode: 'number' }),
+  updatedAt: ts('updated_at').notNull(),
+})
+
+/**
+ * Chunked-upload stored-bytes quota (#183 / Q13).
+ * Reserve at create; commit on complete; release/abandon otherwise.
+ * Sum of reserved + committed counts against the namespace limit.
+ */
+export const uploadQuotaReservations = pgTable(
+  'upload_quota_reservations',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    namespaceId: uuid('namespace_id')
+      .notNull()
+      .references(() => namespaces.id, { onDelete: 'cascade' }),
+    repositoryId: uuid('repository_id')
+      .notNull()
+      .references(() => repositories.id, { onDelete: 'cascade' }),
+    uploadId: text('upload_id').notNull(),
+    reservedBytes: bigint('reserved_bytes', { mode: 'number' }).notNull(),
+    committedBytes: bigint('committed_bytes', { mode: 'number' }),
+    state: text('state').notNull(),
+    intentId: text('intent_id'),
+    createdAt: ts('created_at').notNull(),
+    updatedAt: ts('updated_at').notNull(),
+    expiresAt: ts('expires_at').notNull(),
+  },
+  (t) => [
+    uniqueIndex('upload_quota_reservations_repo_upload').on(t.repositoryId, t.uploadId),
+    index('upload_quota_reservations_ns_reserved_idx')
+      .on(t.namespaceId)
+      .where(sql`${t.state} = 'reserved'`),
+    index('upload_quota_reservations_ns_committed_idx')
+      .on(t.namespaceId)
+      .where(sql`${t.state} = 'committed'`),
+    index('upload_quota_reservations_expires_reserved_idx')
+      .on(t.expiresAt)
+      .where(sql`${t.state} = 'reserved'`),
+  ],
+)
+
 /** Ticket 17: Session seal key ring for emergency rotation (U7, U16) */
 export const sealKeys = pgTable(
   'seal_keys',

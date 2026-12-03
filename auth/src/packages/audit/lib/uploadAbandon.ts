@@ -54,6 +54,8 @@ export type AbandonSweepDeps = {
   appendOutcome: (intentId: string, partial: AuditInput) => Promise<unknown>
   cleanupChunks: (ref: ChunkCleanupRef) => Promise<ChunkCleanupResult>
   systemActor: AuditActor
+  /** Release Postgres quota reservation (#183); best-effort. */
+  releaseQuota?: (ref: ChunkCleanupRef) => Promise<void>
 }
 
 export type AbandonSweepResult = {
@@ -85,6 +87,14 @@ export async function sweepAbandonedUploads(
       if (chunks === 'cleaned') cleaned += 1
     } catch {
       chunks = 'failed'
+    }
+
+    if (deps.releaseQuota) {
+      try {
+        await deps.releaseQuota(parsed)
+      } catch {
+        /* best-effort; expiry sweep is the safety net */
+      }
     }
 
     const openedAt = taken.openedAt

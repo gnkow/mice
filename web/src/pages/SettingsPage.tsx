@@ -25,6 +25,7 @@ import {
   Package,
   Scale,
   DatabaseBackup,
+  HardDrive,
   Copy as ActionCopy,
 } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
@@ -41,6 +42,7 @@ import { DisabledSignersSection } from '../components/DisabledSignersSection'
 import { UserRef } from '../components/UserRef'
 import { GroupBindingSection } from '../components/GroupBindingSection'
 import { AuditVisibilitySection } from '../components/AuditVisibilitySection'
+import { TransferLimitsSection } from '../components/TransferLimitsSection'
 import { Pagination, paginate } from '../components/Pagination'
 import { SectionNav } from '../components/SectionNav'
 import { DirectoryPicker } from '../components/DirectoryPicker'
@@ -197,6 +199,7 @@ export function SettingsPage() {
             items: [
               { id: 'regulated-config', label: 'Regulated config', Icon: Scale },
               { id: 'release-manifest', label: 'Release manifest', Icon: Package },
+              { id: 'transfer-limits', label: 'Upload limits', Icon: HardDrive },
               { id: 'instance-administrators', label: 'Instance administrators', Icon: ShieldUser },
               { id: 'announcements', label: 'Announcements', Icon: Megaphone },
             ],
@@ -280,6 +283,7 @@ export function SettingsPage() {
             <RestoreTestSection />
             <RegulatedConfigSection />
             <ReleaseManifestSection />
+            <TransferLimitsSection />
             <InstanceAdminSection signedInIss={signedInIss} />
             <AnnouncementsSection />
           </>}
